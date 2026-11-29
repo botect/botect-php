@@ -7,17 +7,17 @@ namespace Botect;
 use Botect\Support\IpRangeSet;
 use UnexpectedValueException;
 
-final class ChallengeList
+final class FarmSignatureList
 {
     private ?IpRangeSet $crawlers = null;
 
     private array $trusted = [];
 
-    private array $shapes;
+    private array $signatures;
 
     private function __construct(private array $data, private ?\Closure $catalogueLoader = null)
     {
-        $this->shapes = array_fill_keys($data['header_shapes'], true);
+        $this->signatures = array_fill_keys($data['signatures'], true);
         if ($catalogueLoader !== null) {
             return;
         }
@@ -34,7 +34,7 @@ final class ChallengeList
     {
         $now ??= time();
         $invalid = static function (): never {
-            throw new UnexpectedValueException('Invalid Botect challenge list.');
+            throw new UnexpectedValueException('Invalid Botect farm signature list.');
         };
         if (($data['schema_version'] ?? null) !== 1 || ! is_bool($data['enabled'] ?? null)
             || ! in_array($data['status'] ?? null, ['ok', 'disabled', 'no_source', 'stale_source', 'unavailable'], true)
@@ -51,7 +51,7 @@ final class ChallengeList
             || $data['expires_at'] < $data['generated_at'] || $data['expires_at'] > $data['generated_at'] + 1800) {
             $invalid();
         }
-        foreach (['header_shapes', 'ranges', 'trusted_ranges'] as $key) {
+        foreach (['signatures', 'ranges', 'trusted_ranges'] as $key) {
             if (! is_array($data[$key] ?? null) || ! array_is_list($data[$key])) {
                 $invalid();
             }
@@ -68,12 +68,12 @@ final class ChallengeList
                 $invalid();
             }
         } elseif ($data['status'] === 'ok' || $data['source_run_id'] !== null || $data['source_window_end'] !== null
-            || $data['expires_at'] !== $data['generated_at'] || $data['header_shapes'] !== [] || $data['trusted_ranges'] !== []
+            || $data['expires_at'] !== $data['generated_at'] || $data['signatures'] !== [] || $data['trusted_ranges'] !== []
             || $data['crawler_catalogue'] !== 'full' || ($data['crawler_cidrs'] ?? null) !== []) {
             $invalid();
         }
-        foreach ($data['header_shapes'] as $shape) {
-            if (! is_string($shape) || ! preg_match('/^[a-f0-9]{32}$/D', $shape)) {
+        foreach ($data['signatures'] as $signature) {
+            if (! is_string($signature) || ! preg_match('/^[a-f0-9]{32}$/D', $signature)) {
                 $invalid();
             }
         }
@@ -92,7 +92,7 @@ final class ChallengeList
             }
             IpRangeSet::cidr($cidr);
         }
-        foreach (['header_shapes', 'crawler_cidrs'] as $key) {
+        foreach (['signatures', 'crawler_cidrs'] as $key) {
             $sorted = array_values(array_unique($data[$key]));
             sort($sorted, SORT_STRING);
             if ($sorted !== $data[$key]) {
@@ -116,7 +116,7 @@ final class ChallengeList
     public static function fromStored(array $metadata, \Closure $catalogueLoader): self
     {
         if (($metadata['storage_version'] ?? null) !== 1 || ! is_string($metadata['catalogue_id'] ?? null)
-            || ! preg_match('/^[a-f0-9]{64}$/D', $metadata['catalogue_id']) || ! is_array($metadata['header_shapes'] ?? null)
+            || ! preg_match('/^[a-f0-9]{64}$/D', $metadata['catalogue_id']) || ! is_array($metadata['signatures'] ?? null)
             || ! is_bool($metadata['enabled'] ?? null) || ! is_int($metadata['expires_at'] ?? null) || ! is_int($metadata['refresh_after'] ?? null)) {
             throw new UnexpectedValueException('Invalid stored challenge metadata.');
         }
@@ -192,9 +192,9 @@ final class ChallengeList
         return $this->data['refresh_after'] <= ($now ?? time());
     }
 
-    public function hasShape(string $shape): bool
+    public function hasSignature(string $signature): bool
     {
-        return isset($this->shapes[$shape]);
+        return isset($this->signatures[$signature]);
     }
 
     public function exempt(string $ip, ?int $now = null): bool

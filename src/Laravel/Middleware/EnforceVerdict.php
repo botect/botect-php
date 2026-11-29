@@ -37,26 +37,28 @@ final readonly class EnforceVerdict
                 $page = $request->attributes->get('botect.page');
                 $loggedIn = $page instanceof Page ? $page->loggedIn : LoggedInState::of($this->container, $request);
                 $verdict = null;
-                if (is_string($session)) {
+                // Farm signatures can be matched without Get verdict: a site that enforces verdicts elsewhere
+                // (an edge list, say) turns this off and pays for no verdict refresh per visitor.
+                if (config('botect.enforcement.get_verdict', true) && is_string($session)) {
                     $context = $request->route() === null ? [] : ['path' => '/'.ltrim($request->route()->uri(), '/')];
                     $verdict = $botect->verdict($session, $context, $loggedIn);
                     $request->attributes->set('botect.verdict', $verdict);
-                    if ($verdict->action === 'challenge' && $botect->configuration->localChallengesEnabled) {
+                    if ($verdict->action === 'challenge' && $botect->configuration->farmSignaturesEnabled) {
                         $response = $this->deny($request, $botect, $verdict, 'verdict', $loggedIn, $started);
                     } else {
                         $response = $this->container->make(VerdictHandler::class)->handle($request, $verdict);
                     }
                 }
-                if ($response === null && $botect->configuration->localChallengesEnabled && $botect->configuration->serverIngestEnabled) {
+                if ($response === null && $botect->configuration->farmSignaturesEnabled && $botect->configuration->serverIngestEnabled) {
                     $excluded = $request->is(ltrim($botect->configuration->ingestPath, '/'), ltrim($botect->configuration->challengePath, '/'));
-                    foreach (config('botect.enforcement.local_challenges.except', []) as $pattern) {
+                    foreach (config('botect.enforcement.farm_signatures.except', []) as $pattern) {
                         $excluded = $excluded || $request->is($pattern);
                     }
                     $excluded = $excluded || preg_match('/\b(?:prefetch|prerender)\b/i', $request->header('Sec-Purpose', '').' '.$request->header('Purpose', '')) === 1;
                     $html = $this->htmlNavigation($request);
-                    $decision = $botect->localChallenge($request->method(), array_keys($request->headers->all()), $this->clientIp($request), $loggedIn, (string) $request->userAgent(), $html, $excluded);
+                    $decision = $botect->matchFarmSignature($request->method(), array_keys($request->headers->all()), $this->clientIp($request), $loggedIn, (string) $request->userAgent(), $html, $excluded);
                     if ($decision->action !== 'allow') {
-                        $request->attributes->set('botect.challenge_shape', $decision->shape);
+                        $request->attributes->set('botect.farm_signature', $decision->signature);
                         $response = $this->deny($request, $botect, new Verdict(action: $decision->action, reason: (string) $decision->reason), 'crowd', $loggedIn, $started);
                     }
                 }
@@ -128,7 +130,7 @@ final readonly class EnforceVerdict
         }
         $response->headers->setCookie(cookie(config('botect.cookie_name'), $botect->sessionCookie($page), config('botect.cookie_minutes'), '/', null, $request->isSecure(), true, false, 'lax'));
         if ($ip !== null) {
-            $botect->logChallenge($verdict->action === 'block' ? 'block_issued' : 'challenge_issued', $source, $ip, $source === 'crowd' ? 'header_shape' : 'session_verdict', $request->attributes->get('botect.challenge_shape'));
+            $botect->logChallenge($verdict->action === 'block' ? 'block_issued' : 'challenge_issued', $source, $ip, $source === 'crowd' ? 'farm_signature' : 'session_verdict', $request->attributes->get('botect.farm_signature'));
         }
 
         return $response;

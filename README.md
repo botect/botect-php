@@ -467,27 +467,32 @@ Use your application's controller. The middleware uses cached `verdict()` reads,
 
 The default handler returns HTTP 403 for `block` and HTTP 429 with `Retry-After: 5` for `delay`. It allows `allow`, `log`, `challenge`, and unavailable evidence. To implement an actual challenge flow or different responses, provide a class implementing [`Botect\Laravel\Contracts\VerdictHandler`](src/Laravel/Contracts/VerdictHandler.php) and configure `enforcement.handler` to use it.
 
-## Local header-shape enforcement (opt-in)
+## Farm signature matching (opt-in)
 
-The SDK can keep Botect's challenge list locally and enforce matches without a
+The SDK can keep Botect's farm signature list locally and enforce matches without a
 visitor-path request to Botect. This is separate from session scores. Enable it
-only after your Botect server supports `/enforcement/challenge-list` and the
+only after your Botect server supports `/farm-signatures` and the
 project's internal SDK switch is enabled. It requires server ingest and a private
 key. The default action is a JavaScript challenge; `block` is also available.
 
 In Laravel, attach `botect.enforce` to the routes you protect and set all three
 switches: `botect.enforcement.enabled`, `botect.server_ingest_enabled`, and
-`botect.enforcement.local_challenges.enabled`. Setting the child switch alone
+`botect.enforcement.farm_signatures.enabled`. Setting the child switch alone
 cannot bypass the parent enforcement switch. Tracking need not be enabled: a crowd
 denial reports the original GET itself and sets the signed session cookie. If the
 local dispatcher refuses that report, the request is allowed. `TrackPage` reuses
 that Page and does not report it twice or inject the collector into a denial.
 
+With enforcement on, the middleware also reads each visitor's cached verdict (Get verdict)
+and refreshes it in the background. A site that enforces verdicts somewhere else, such as
+an edge list, can set `botect.enforcement.get_verdict` to `false`: farm signatures are then
+matched on their own, with no verdict read and no verdict refresh per visitor.
+
 ```php
 'enforcement' => [
     'enabled' => true,
     'handler' => \Botect\Laravel\DefaultVerdictHandler::class,
-    'local_challenges' => [
+    'farm_signatures' => [
         'enabled' => true,                 // default false
         'action' => 'challenge',           // challenge or block; invalid values fail at boot
         'path' => '/_botect/challenge',
@@ -522,12 +527,12 @@ verdict policy. No DNS lookup or farm-range matching is performed.
 Persistent protection requires a persistent store. Laravel uses `botect.cache_store`
 with atomic locks for mutations; web processes and workers must share it. Snapshot
 reads are atomic and do not acquire an exclusive lock. Eligibility is checked before
-storage access; the small shape list is checked before loading exemptions. Validated
+storage access; the small signature list is checked before loading exemptions. Validated
 crawler intervals are packed at publication and reused without CIDR validation or
 compilation on ordinary reads. Complete catalogue artifacts are immutable and become
 visible through an atomically published snapshot reference. Unsupported locks or
-storage outages allow requests. Bind `Botect\Contracts\EnforcementStore` for a
-custom adapter. Plain PHP accepts `enforcementStore` after the existing constructor
+storage outages allow requests. Bind `Botect\Contracts\FarmSignatureStore` for a
+custom adapter. Plain PHP accepts `farmSignatureStore` after the existing constructor
 or factory arguments; `Botect::create()` selects a private file store when given
 `storageDirectory`, otherwise a request-local memory store. Memory-only instances
 do not enqueue useless cross-request refreshes; an explicit refresh can populate
@@ -543,18 +548,18 @@ invalidate enforcement evidence immediately. Valid `enabled:false` responses ret
 their absolute `refresh_after` for the next attempt; HTTP authority failures and
 malformed responses use a 30-second failure backoff. Catalogue omission is accepted only with its exact retained
 version. A snapshot expires no later than 30 minutes after generation; reading,
-fetching or retries never restart its lifetime. The challenge-list response limit
+fetching or retries never restart its lifetime. The farm-signature list response limit
 is 1 MiB; other bundled transport requests retain 262,144 bytes. Custom transports
 may implement `ResponseLimitAwareTransport::withResponseLimit(int $bytes): static`.
 
 ```bash
-php artisan botect:refresh-challenge-list
-php artisan botect:refresh-challenge-list --dispatch
+php artisan botect:refresh-farm-signatures
+php artisan botect:refresh-farm-signatures --dispatch
 ```
 
-Plain PHP exposes blocking `$botect->refreshChallengeList(): bool` and deferred
-`$botect->dispatchChallengeListRefresh(): bool`. No scheduler is registered. Customers
-may optionally schedule `botect:refresh-challenge-list --dispatch` every minute;
+Plain PHP exposes blocking `$botect->refreshFarmSignatures(): bool` and deferred
+`$botect->dispatchFarmSignatureRefresh(): bool`. No scheduler is registered. Customers
+may optionally schedule `botect:refresh-farm-signatures --dispatch` every minute;
 normal lazy refresh is sufficient with deferred delivery. Refresh retries in queue
 and spool modes honor both normal retry timing and the store's backoff. Deferred
 mode still attempts once. The one-hour delivery lifetime is unchanged.
@@ -563,7 +568,7 @@ Both actions return HTTP 403 with `Cache-Control: private, no-store` and remove
 validators and Content-Length. Block returns plain text, issues no ticket or
 clearance, and cannot be bypassed by an existing clearance. A human sharing a flagged
 header set has no way through a block; **challenge is recommended**. Observed-zero
-crawler use is not a guarantee: an rDNS-only crawler newly using a listed shape can
+crawler use is not a guarantee: an rDNS-only crawler newly using a listed signature can
 be challenged or blocked until evidence changes or enforcement is disabled. A
 JavaScript-capable automated client passes the challenge; this is not proof of humanity.
 
@@ -579,7 +584,7 @@ POST proves the nonce exchange and returns 204 with `botect_challenge_pass`. The
 clearance is signed separately, HttpOnly, host-only, path `/`, SameSite=Lax and
 Secure on HTTPS. It binds IPv4 /24 or IPv6 /64 plus session, user agent, origin and
 project; it never bypasses a session block/delay or a crowd block. Laravel excludes
-this independently signed clearance cookie from EncryptCookies when local challenges
+this independently signed clearance cookie from EncryptCookies when farm signature matching
 are enabled; its reader also accepts an encrypted cookie. Normal session cookies
 continue using the application's cookie-encryption policy.
 
@@ -598,13 +603,18 @@ existing exclusions for tracked pages and their per-visitor collector tokens.
 Laravel logs best-effort `challenge_issued`, `block_issued` and `clearance_issued`
 events through PSR-3. Plain PHP accepts an optional `challengeLogger` closure
 `function (string $event, array $context): void` after the existing arguments. Fields
-are source, reason, nullable shape and the /24 or /64 network prefix; clearance
+are source, reason, nullable signature and the /24 or /64 network prefix; clearance
 logs contain source and prefix only. Crowd issuance is logged after report acceptance;
 clearance reuse is not logged. Logging failures are ignored. No raw address, user
 agent, session, path, ticket, proof or clearance is logged by these events.
 
+Upgrading from v0.2.0 or v0.3.0 with this feature already on: let pending refresh
+jobs finish first (queued, delayed, retrying, or spooled), because a refresh queued
+under the old operation name cannot be run by this version. A list stored by those
+versions is not read either; requests are allowed until the first refresh.
+
 Upgrade queue/spool consumers and restart long-running workers **before** enabling
-new producers: v0.1.9 workers cannot deserialize the new operation. New consumers
+new producers: older workers cannot deserialize the new operation. New consumers
 process existing deliveries without rewriting IDs, timestamps or payloads. Do not
 purge outstanding work. Then enable local protection, verify it, and enable the
 project's server switch. Local opt-out is immediate; server opt-out propagates on
@@ -633,8 +643,8 @@ $config = new Configuration(
     siteKey: (string) getenv('BOTECT_SITE_KEY'),
     privateKey: (string) getenv('BOTECT_PRIVATE_KEY'),
     serverIngestEnabled: true,
-    localChallengesEnabled: true,
-    localChallengeAction: 'challenge',
+    farmSignaturesEnabled: true,
+    farmSignatureAction: 'challenge',
     challengePath: '/_botect/challenge',
     clearanceSeconds: 1800,
 );
@@ -697,7 +707,7 @@ $excluded = in_array($path, [$config->ingestPath, $config->challengePath], true)
     || preg_match('/\b(prefetch|prerender)\b/i',
         ($_SERVER['HTTP_SEC_PURPOSE'] ?? '').' '.($_SERVER['HTTP_PURPOSE'] ?? '')) === 1;
 $loggedIn = false; // Replace with your server's true/false/null auth result.
-$decision = $botect->localChallenge($method, $names, $ip, $loggedIn, $ua, $htmlNavigation, $excluded);
+$decision = $botect->matchFarmSignature($method, $names, $ip, $loggedIn, $ua, $htmlNavigation, $excluded);
 $cleared = $decision->action === 'challenge' && $session !== null && $ip !== null
     && $tokens->hasClearance($_COOKIE['botect_challenge_pass'] ?? '', $session, $ip, $ua, $origin);
 $challengeContext = null;
@@ -706,7 +716,7 @@ if ($decision->action === 'challenge' && ! $cleared) {
     try {
         $page = $botect->page($sessionCookie, $loggedIn);
         $challengeContext = $tokens->issue($page, $ip, $ua, $origin, $uri, 'crowd');
-    } catch (\Throwable) { $decision = new \Botect\LocalChallengeDecision; }
+    } catch (\Throwable) { $decision = new \Botect\FarmSignatureDecision; }
 }
 if ($decision->action !== 'allow' && ! $cleared) {
     $page ??= $botect->page($sessionCookie, $loggedIn);
@@ -728,7 +738,7 @@ if ($decision->action !== 'allow' && ! $cleared) {
                 'verification_path' => $config->challengePath, 'csp_nonce' => $nonce,
             ]);
         }
-        $botect->logChallenge($decision->action.'_issued', 'crowd', $ip, $decision->reason, $decision->shape);
+        $botect->logChallenge($decision->action.'_issued', 'crowd', $ip, $decision->reason, $decision->signature);
         exit; // Deferred delivery drains after the response, including this original GET.
     }
 }

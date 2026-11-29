@@ -2,6 +2,18 @@
 
 Notable changes to `botect/botect-php` are documented here. This changelog covers the PHP package; see the [Botect platform changelog](https://docs.botect.ai/changelog) for API and platform updates.
 
+## v0.4.0 — 2026-11-29
+
+### Changed
+
+- **Breaking: farm signature names.** The v0.2.0 feature that matches a request's headers against the patterns Botect has flagged as bot farms is now called farm signatures throughout. Rename in your code and configuration: `enforcement.local_challenges` to `enforcement.farm_signatures`; `Botect::localChallenge()` to `Botect::matchFarmSignature()`; `LocalChallengeDecision` to `FarmSignatureDecision` (its `shape` property is now `signature`); `ChallengeList` to `FarmSignatureList`; `EnforcementStore` and its implementations to `FarmSignatureStore`; `HeaderShape` to `HeaderSignature`; `refreshChallengeList()` to `refreshFarmSignatures()`; `botect:refresh-challenge-list` to `botect:refresh-farm-signatures`. The log reason `header_shape` is now `farm_signature` and its `shape` field is `signature`. There are no aliases for the old names.
+- Requires the Botect API release that serves `GET /v1/farm-signatures` with the `signatures` field. The old `/enforcement/challenge-list` endpoint is no longer called.
+- Upgrading with farm signatures already enabled: let pending refresh jobs finish first (queued, delayed, retrying, or in the file spool), then deploy and restart queue workers. The refresh job's operation is now `refresh_farm_signatures`; a job queued under the old name cannot be run by the new version, and a new job cannot be run by an old worker. A list stored by v0.2.0 or v0.3.0 is not read by this version: requests are allowed until the first refresh, usually within minutes.
+
+### Added
+
+- `enforcement.get_verdict` (default `true`). Set it to `false` to match farm signatures without Get verdict: the enforcement middleware then reads no per-visitor verdict and schedules no verdict refresh, for sites that enforce verdicts elsewhere.
+
 ## v0.3.0 — 2026-11-28
 
 ### Added

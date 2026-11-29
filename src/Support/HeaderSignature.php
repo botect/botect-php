@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Botect\Support;
 
-final class HeaderShape
+final class HeaderSignature
 {
     private const HEADERS = ['accept', 'accept-language', 'accept-encoding', 'cache-control', 'connection', 'cookie', 'host', 'pragma', 'referer', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user', 'upgrade-insecure-requests', 'user-agent'];
 

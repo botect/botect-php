@@ -8,20 +8,20 @@ use Botect\Actions\AssertLoggedInAction;
 use Botect\Actions\DeliverAction;
 use Botect\Actions\ForwardEventsAction;
 use Botect\Actions\GetVerdictAction;
-use Botect\Actions\MatchChallengeListAction;
+use Botect\Actions\MatchFarmSignatureAction;
 use Botect\Actions\RecordPageAction;
-use Botect\Actions\RefreshChallengeListAction;
+use Botect\Actions\RefreshFarmSignaturesAction;
 use Botect\Contracts\Dispatcher;
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Botect\Contracts\HttpTransport;
 use Botect\Contracts\TimeoutAwareTransport;
 use Botect\Contracts\VerdictCache;
 use Botect\Delivery\DeferredDispatcher;
 use Botect\Http\CurlTransport;
-use Botect\Storage\FileEnforcementStore;
+use Botect\Storage\FileFarmSignatureStore;
 use Botect\Storage\FileSpool;
 use Botect\Storage\FileVerdictCache;
-use Botect\Storage\MemoryEnforcementStore;
+use Botect\Storage\MemoryFarmSignatureStore;
 use Botect\Storage\MemoryVerdictCache;
 use Botect\Support\IpRangeSet;
 use Botect\Support\PageTokens;
@@ -32,18 +32,18 @@ use Throwable;
 
 final readonly class Botect
 {
-    private EnforcementStore $enforcementStore;
+    private FarmSignatureStore $farmSignatureStore;
 
-    private RefreshChallengeListAction $challengeRefresh;
+    private RefreshFarmSignaturesAction $challengeRefresh;
 
     public function __construct(public Configuration $configuration, private Dispatcher $dispatcher, private VerdictCache $cache, private HttpTransport $transport,
-        ?EnforcementStore $enforcementStore = null, private ?\Closure $challengeLogger = null)
+        ?FarmSignatureStore $farmSignatureStore = null, private ?\Closure $challengeLogger = null)
     {
-        $this->enforcementStore = $enforcementStore ?? new MemoryEnforcementStore;
-        $this->challengeRefresh = new RefreshChallengeListAction($configuration, $this->enforcementStore);
+        $this->farmSignatureStore = $farmSignatureStore ?? new MemoryFarmSignatureStore;
+        $this->challengeRefresh = new RefreshFarmSignaturesAction($configuration, $this->farmSignatureStore);
     }
 
-    public static function create(Configuration $configuration, ?string $storageDirectory = null, ?HttpTransport $transport = null, string $delivery = 'deferred', ?VerdictCache $cache = null, ?EnforcementStore $enforcementStore = null, ?\Closure $challengeLogger = null): self
+    public static function create(Configuration $configuration, ?string $storageDirectory = null, ?HttpTransport $transport = null, string $delivery = 'deferred', ?VerdictCache $cache = null, ?FarmSignatureStore $farmSignatureStore = null, ?\Closure $challengeLogger = null): self
     {
         if (! in_array($delivery, ['deferred', 'spool'], true)) {
             throw new InvalidArgumentException('Use deferred or spool; Laravel queues are configured through the service provider.');
@@ -57,9 +57,9 @@ final readonly class Botect
         $directory = $storageDirectory === null ? null : rtrim($storageDirectory, '/').'/'.$configuration->namespace();
         $cache ??= $directory === null ? new MemoryVerdictCache : new FileVerdictCache($directory.'/cache');
         $transport ??= new CurlTransport($configuration);
-        $enforcementStore ??= $storageDirectory === null ? new MemoryEnforcementStore
-            : new FileEnforcementStore(rtrim($storageDirectory, '/').'/enforcement/'.$configuration->enforcementScope());
-        $action = new DeliverAction(new ApiClient($configuration, $transport), $cache, $configuration, $enforcementStore);
+        $farmSignatureStore ??= $storageDirectory === null ? new MemoryFarmSignatureStore
+            : new FileFarmSignatureStore(rtrim($storageDirectory, '/').'/enforcement/'.$configuration->enforcementScope());
+        $action = new DeliverAction(new ApiClient($configuration, $transport), $cache, $configuration, $farmSignatureStore);
         $dispatcher = $delivery === 'spool'
             ? new FileSpool($directory.'/spool')
             : new DeferredDispatcher($action->execute(...));
@@ -67,15 +67,15 @@ final readonly class Botect
             $dispatcher->registerShutdown();
         }
 
-        return new self($configuration, $dispatcher, $cache, $transport, $enforcementStore, $challengeLogger);
+        return new self($configuration, $dispatcher, $cache, $transport, $farmSignatureStore, $challengeLogger);
     }
 
-    public function localChallenge(string $method, array $headerNames, ?ClientIp $clientIp, ?bool $loggedIn, string $userAgent, bool $htmlNavigation, bool $excluded = false): LocalChallengeDecision
+    public function matchFarmSignature(string $method, array $headerNames, ?ClientIp $clientIp, ?bool $loggedIn, string $userAgent, bool $htmlNavigation, bool $excluded = false): FarmSignatureDecision
     {
         try {
-            $matcher = new MatchChallengeListAction($this->configuration);
+            $matcher = new MatchFarmSignatureAction($this->configuration);
             if (! $matcher->eligible($method, $clientIp, $loggedIn, $htmlNavigation, $excluded)) {
-                return new LocalChallengeDecision;
+                return new FarmSignatureDecision;
             }
             $snapshot = $this->challengeRefresh->snapshot();
             if ($this->challengeRefresh->refreshDue($snapshot)) {
@@ -84,12 +84,12 @@ final readonly class Botect
 
             return $matcher->execute($snapshot, $method, $headerNames, $clientIp, $loggedIn, $htmlNavigation, $excluded);
         } catch (Throwable) {
-            return new LocalChallengeDecision;
+            return new FarmSignatureDecision;
         }
     }
 
     /** Explicit blocking maintenance refresh, using delivery HTTP budgets. */
-    public function refreshChallengeList(): bool
+    public function refreshFarmSignatures(): bool
     {
         try {
             $delivery = $this->challengeRefresh->delivery();
@@ -104,13 +104,13 @@ final readonly class Botect
         }
     }
 
-    public function dispatchChallengeListRefresh(): bool
+    public function dispatchFarmSignatureRefresh(): bool
     {
         return $this->challengeRefresh->dispatch($this->dispatcher);
     }
 
     /** Safe event fields only; call issuance events after local page-report acceptance. */
-    public function logChallenge(string $event, string $source, ClientIp $clientIp, ?string $reason = null, ?string $shape = null): void
+    public function logChallenge(string $event, string $source, ClientIp $clientIp, ?string $reason = null, ?string $signature = null): void
     {
         try {
             if ($this->challengeLogger === null || ! in_array($event, ['challenge_issued', 'block_issued', 'clearance_issued'], true) || ! in_array($source, ['crowd', 'verdict'], true)) {
@@ -118,7 +118,7 @@ final readonly class Botect
             }
             $context = ['source' => $source, 'network_prefix' => IpRangeSet::networkPrefix($clientIp->ip)];
             if ($event !== 'clearance_issued') {
-                $context += ['reason' => $source === 'crowd' ? 'header_shape' : 'session_verdict', 'shape' => is_string($shape) && preg_match('/^[a-f0-9]{32}$/D', $shape) ? $shape : null];
+                $context += ['reason' => $source === 'crowd' ? 'farm_signature' : 'session_verdict', 'signature' => is_string($signature) && preg_match('/^[a-f0-9]{32}$/D', $signature) ? $signature : null];
             }
             ($this->challengeLogger)($event, $context);
         } catch (Throwable) {
@@ -222,7 +222,7 @@ final readonly class Botect
         $transport = $this->transport instanceof TimeoutAwareTransport
             ? $this->transport->withTimeouts($this->configuration->deliveryConnectTimeoutMs, $this->configuration->deliveryTimeoutMs)
             : $this->transport;
-        (new DeliverAction(new ApiClient($this->configuration, $transport), $this->cache, $this->configuration, $this->enforcementStore))->execute($delivery);
+        (new DeliverAction(new ApiClient($this->configuration, $transport), $this->cache, $this->configuration, $this->farmSignatureStore))->execute($delivery);
     }
 
     /** Explicit blocking worker entry point, for cron / CLI only. */

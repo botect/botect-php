@@ -39,7 +39,7 @@ final readonly class ApiClient
     }
 
     /** Fetch raw evidence; status classification precedes JSON decoding. */
-    public function challengeList(?string $crawlerDirectoryVersion = null): array
+    public function farmSignatureList(?string $crawlerDirectoryVersion = null): array
     {
         if ($this->configuration->privateKey === null) {
             throw new DeliveryException(false);
@@ -48,7 +48,7 @@ final readonly class ApiClient
             ? $this->transport->withResponseLimit(1048576) : $this->transport;
         $query = $crawlerDirectoryVersion === null ? '' : '?'.http_build_query(['crawler_directory_version' => $crawlerDirectoryVersion], '', '&', PHP_QUERY_RFC3986);
         try {
-            $response = $transport->send('GET', rtrim($this->configuration->apiUrl, '/').'/enforcement/challenge-list'.$query,
+            $response = $transport->send('GET', rtrim($this->configuration->apiUrl, '/').'/farm-signatures'.$query,
                 ['Accept' => 'application/json', 'Authorization' => 'Bearer '.$this->configuration->privateKey, 'User-Agent' => 'botect-sdk-php/0.1'], null);
         } catch (DeliveryException $exception) {
             throw $exception;
@@ -60,11 +60,11 @@ final readonly class ApiClient
         }
         try {
             if (strlen($response->body) > 1048576) {
-                throw new \UnexpectedValueException('Challenge list too large.');
+                throw new \UnexpectedValueException('Farm signature list too large.');
             }
             $data = json_decode($response->body, false, 32, JSON_THROW_ON_ERROR);
             if (! $data instanceof \stdClass) {
-                throw new \UnexpectedValueException('Invalid challenge list.');
+                throw new \UnexpectedValueException('Invalid farm signature list.');
             }
             $data = (array) $data;
             if (is_array($data['trusted_ranges'] ?? null)) {

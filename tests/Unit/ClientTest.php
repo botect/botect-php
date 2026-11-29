@@ -5,7 +5,7 @@ use Botect\ApiClient;
 use Botect\Botect;
 use Botect\Configuration;
 use Botect\Contracts\Dispatcher;
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Botect\Delivery;
 use Botect\Exceptions\DeliveryException;
 use Botect\Http\Response;
@@ -239,10 +239,10 @@ test('asynchronous refresh caches inconclusive evidence and cached reads do not 
         ->and($this->dispatcher->deliveries)->toHaveCount(1)->and($this->transport->requests)->toHaveCount(1);
 });
 
-test('challenge-list custom transports classify status before decoding and bound JSON types', function (int $status, string $body, bool $retryable): void {
+test('farm-signature custom transports classify status before decoding and bound JSON types', function (int $status, string $body, bool $retryable): void {
     $this->transport->result = new Response($status, $body);
     try {
-        (new ApiClient($this->config, $this->transport))->challengeList();
+        (new ApiClient($this->config, $this->transport))->farmSignatureList();
         $this->fail('Expected refusal');
     } catch (DeliveryException $exception) {
         expect($exception->retryable)->toBe($retryable);
@@ -250,8 +250,8 @@ test('challenge-list custom transports classify status before decoding and bound
 })->with([[503, str_repeat('x', 1048577), true], [200, str_repeat('x', 1048577), false], [200, '[]', false], [200, '{"trusted_ranges":[[]]}', false]]);
 
 test('v0.1.9 serialized deliveries retain operation payload identity and time with new consumers', function (Operation $operation, array $payload, string $response): void {
-    $configuration = new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, localChallengesEnabled: true);
-    $store = new class implements EnforcementStore
+    $configuration = new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, farmSignaturesEnabled: true);
+    $store = new class implements FarmSignatureStore
     {
         public function readCatalogue(string $id): ?array
         {

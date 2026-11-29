@@ -6,7 +6,7 @@ namespace Botect\Actions;
 
 use Botect\ApiClient;
 use Botect\Configuration;
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Botect\Contracts\VerdictCache;
 use Botect\Delivery;
 use Botect\Exceptions\DeliveryException;
@@ -17,16 +17,16 @@ final readonly class DeliverAction
     /** Older deliveries are dropped: Botect will not accept them and retrying cannot make them younger. */
     public const MAX_AGE_SECONDS = 3600;
 
-    public function __construct(private ApiClient $client, private VerdictCache $cache, private Configuration $configuration, private ?EnforcementStore $enforcementStore = null) {}
+    public function __construct(private ApiClient $client, private VerdictCache $cache, private Configuration $configuration, private ?FarmSignatureStore $farmSignatureStore = null) {}
 
     public function execute(Delivery $delivery): void
     {
         if ($delivery->createdAt < time() - self::MAX_AGE_SECONDS) {
             throw DeliveryException::expired(time() - $delivery->createdAt, self::MAX_AGE_SECONDS);
         }
-        if ($delivery->operation === Operation::RefreshChallengeList) {
-            if ($this->enforcementStore !== null) {
-                (new RefreshChallengeListAction($this->configuration, $this->enforcementStore))->execute($delivery, $this->client);
+        if ($delivery->operation === Operation::RefreshFarmSignatures) {
+            if ($this->farmSignatureStore !== null) {
+                (new RefreshFarmSignaturesAction($this->configuration, $this->farmSignatureStore))->execute($delivery, $this->client);
             }
         } elseif ($delivery->operation === Operation::RefreshVerdict) {
             $loggedIn = $delivery->payload['logged_in'] ?? null;

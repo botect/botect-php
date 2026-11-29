@@ -68,7 +68,12 @@ return [
     'enforcement' => [
         'enabled' => false,
         'handler' => DefaultVerdictHandler::class,
-        'local_challenges' => [
+        // Get verdict: read each visitor's cached Botect verdict and refresh it in the background.
+        // Set to false to match farm signatures only, with no verdict call per visitor.
+        'get_verdict' => true,
+        // Farm signatures: header patterns Botect has flagged as bot farms for this project, kept
+        // locally and matched on a visitor's first request without calling Botect.
+        'farm_signatures' => [
             'enabled' => false,
             'action' => 'challenge',
             'path' => '/_botect/challenge',

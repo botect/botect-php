@@ -10,7 +10,7 @@ use Botect\Contracts\Dispatcher;
 use Botect\Delivery;
 use Botect\Operation;
 use Botect\Page;
-use Botect\Support\HeaderShape;
+use Botect\Support\HeaderSignature;
 use Throwable;
 
 final readonly class RecordPageAction
@@ -30,7 +30,7 @@ final readonly class RecordPageAction
             if (! in_array($method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'], true)) {
                 $method = 'OTHER';
             }
-            $headers = HeaderShape::normalize($headerNames);
+            $headers = HeaderSignature::normalize($headerNames);
             $languages = [];
             foreach (explode(',', substr($acceptLanguage, 0, 256)) as $item) {
                 $language = strtolower(trim(explode(';', $item, 2)[0]));

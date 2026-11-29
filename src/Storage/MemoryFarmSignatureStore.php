@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Botect\Storage;
 
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Closure;
 
-final class MemoryEnforcementStore implements EnforcementStore
+final class MemoryFarmSignatureStore implements FarmSignatureStore
 {
     private array $state = [];
 
