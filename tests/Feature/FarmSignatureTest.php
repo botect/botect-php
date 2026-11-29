@@ -7,7 +7,7 @@ use Botect\ClientIp;
 use Botect\Configuration;
 use Botect\Contracts\ChallengeRenderer;
 use Botect\Contracts\Dispatcher;
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Botect\Contracts\HttpTransport;
 use Botect\Http\Response;
 use Botect\Laravel\BotectServiceProvider;
@@ -19,7 +19,7 @@ use Botect\Laravel\Middleware\EnforceVerdict;
 use Botect\Laravel\Middleware\TrackPage;
 use Botect\Operation;
 use Botect\Support\ChallengeTokens;
-use Botect\Support\HeaderShape;
+use Botect\Support\HeaderSignature;
 use Botect\Testing\FakeDispatcher;
 use Botect\Tests\FakeLogger;
 use Botect\Tests\FakeTransport;
@@ -49,7 +49,7 @@ function sdkLocalRun($app, Request $request, bool $tracking = false): HttpRespon
 }
 
 beforeEach(function (): void {
-    config(['botect.server_ingest_enabled' => true, 'botect.enforcement.enabled' => true, 'botect.enforcement.local_challenges.enabled' => true]);
+    config(['botect.server_ingest_enabled' => true, 'botect.enforcement.enabled' => true, 'botect.enforcement.farm_signatures.enabled' => true]);
     $this->dispatcher = new FakeDispatcher;
     $this->transport = new FakeTransport;
     $this->logger = new FakeLogger;
@@ -57,13 +57,13 @@ beforeEach(function (): void {
     $this->app->instance(HttpTransport::class, $this->transport);
     $this->app->instance(LoggerInterface::class, $this->logger);
     $this->request = sdkLocalRequest();
-    sdkSeedEnforcement($this->app->make(EnforcementStore::class), $this->app->make(Configuration::class), sdkChallengeListData(['header_shapes' => [HeaderShape::hash(array_keys($this->request->headers->all()))]]));
+    sdkSeedEnforcement($this->app->make(FarmSignatureStore::class), $this->app->make(Configuration::class), sdkFarmSignatureListData(['signatures' => [HeaderSignature::hash(array_keys($this->request->headers->all()))]]));
 });
 
 test('first-visit denial reports the original GET once and never injects collector', function (string $action): void {
     config(['botect.tracking.enabled' => true]);
     if ($action === 'block') {
-        config(['botect.enforcement.local_challenges.action' => 'block']);
+        config(['botect.enforcement.farm_signatures.action' => 'block']);
         $this->app->forgetInstance(Configuration::class);
     }
     $calls = 0;
@@ -84,10 +84,10 @@ test('first-visit denial reports the original GET once and never injects collect
         ->and($this->dispatcher->forOperation(Operation::RecordPage))->toHaveCount(1)->and($this->transport->requests)->toBe([])
         ->and($this->request->attributes->get('botect.page_reported'))->toBeTrue();
     $payload = $this->dispatcher->forOperation(Operation::RecordPage)[0]->payload;
-    expect($payload['header_names'])->toBe(HeaderShape::normalize(array_keys($this->request->headers->all())))
+    expect($payload['header_names'])->toBe(HeaderSignature::normalize(array_keys($this->request->headers->all())))
         ->and($payload['method'])->toBe('GET')->and($payload['logged_in'])->toBeFalse()->and($payload['had_session_cookie'])->toBeFalse();
     $events = array_values(array_filter($this->logger->records, fn ($record) => $record[1] === $action.'_issued'));
-    expect($events)->toHaveCount(1)->and($events[0][2])->toBe(['source' => 'crowd', 'network_prefix' => '8.8.8.0/24', 'reason' => 'header_shape', 'shape' => HeaderShape::hash(array_keys($this->request->headers->all()))]);
+    expect($events)->toHaveCount(1)->and($events[0][2])->toBe(['source' => 'crowd', 'network_prefix' => '8.8.8.0/24', 'reason' => 'farm_signature', 'signature' => HeaderSignature::hash(array_keys($this->request->headers->all()))]);
     if ($action === 'block') {
         expect($response->getContent())->toBe('Forbidden')->and($response->headers->get('Content-Type'))->toStartWith('text/plain');
     } else {
@@ -107,9 +107,9 @@ test('each Laravel bypass prevents crowd denial', function (string $method, arra
         $request->attributes->set('botect.page', $this->request->attributes->get('botect.page'));
     }
     if ($excluded) {
-        config(['botect.enforcement.local_challenges.except' => ['protected']]);
+        config(['botect.enforcement.farm_signatures.except' => ['protected']]);
     }
-    sdkSeedEnforcement($this->app->make(EnforcementStore::class), $this->app->make(Configuration::class), sdkChallengeListData(['header_shapes' => [HeaderShape::hash(array_keys($request->headers->all()))]]));
+    sdkSeedEnforcement($this->app->make(FarmSignatureStore::class), $this->app->make(Configuration::class), sdkFarmSignatureListData(['signatures' => [HeaderSignature::hash(array_keys($request->headers->all()))]]));
     expect(sdkLocalRun($this->app, $request)->getStatusCode())->toBe(200)->and($this->dispatcher->forOperation(Operation::RecordPage))->toBe([]);
 })->with([
     ['HEAD', [], false, false], ['POST', [], false, false], ['GET', ['HTTP_ACCEPT' => 'application/json'], false, false],
@@ -123,7 +123,7 @@ test('parent gate and both local gates retain default-off behavior', function (s
     config([$setting => false]);
     $this->app->forgetInstance(Configuration::class);
     expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(200)->and($this->dispatcher->forOperation(Operation::RecordPage))->toBe([]);
-})->with(['botect.enforcement.enabled', 'botect.enforcement.local_challenges.enabled', 'botect.server_ingest_enabled']);
+})->with(['botect.enforcement.enabled', 'botect.enforcement.farm_signatures.enabled', 'botect.server_ingest_enabled']);
 
 test('dispatcher refusal allows the host response and produces no issuance event', function (): void {
     $this->dispatcher->accept = false;
@@ -136,7 +136,7 @@ test('clearance skips challenge without logging but cannot skip configured block
     $cookie = (new ChallengeTokens($sdk->configuration))->clearance($page->sessionToken, new ClientIp('8.8.8.8', 'request'), 'Browser', 'https://customer.test');
     $request = sdkLocalRequest(cookies: ['botect_server_session' => $sdk->sessionCookie($page), 'botect_challenge_pass' => $cookie]);
     expect(sdkLocalRun($this->app, $request)->getStatusCode())->toBe(200)->and($this->dispatcher->forOperation(Operation::RecordPage))->toBe([])->and($this->logger->records)->toBe([]);
-    config(['botect.enforcement.local_challenges.action' => 'block']);
+    config(['botect.enforcement.farm_signatures.action' => 'block']);
     $this->app->forgetInstance(Configuration::class);
     $this->app->forgetInstance(Botect::class);
     expect(sdkLocalRun($this->app, sdkLocalRequest(cookies: $request->cookies->all()))->getStatusCode())->toBe(403);
@@ -201,7 +201,7 @@ test('an anonymous denial cannot be replayed to an exempt visitor at the same UR
 });
 
 test('session challenge uses the page even with crowd action block and existing block wins', function (): void {
-    config(['botect.enforcement.local_challenges.action' => 'block']);
+    config(['botect.enforcement.farm_signatures.action' => 'block']);
     $this->app->forgetInstance(Configuration::class);
     $sdk = $this->app->make(Botect::class);
     $page = $sdk->page(loggedIn: false);
@@ -220,14 +220,14 @@ test('provider mounts verifier outside web and refuses invalid action at boot', 
     $provider->boot($router);
     $router->getRoutes()->refreshNameLookups();
     expect($router->getRoutes()->getByName('botect.challenge')->gatherMiddleware())->not->toContain('web');
-    config(['botect.enforcement.local_challenges.action' => 'deny']);
+    config(['botect.enforcement.farm_signatures.action' => 'deny']);
     expect(fn () => $provider->boot($router))->toThrow(InvalidArgumentException::class);
 });
 
 test('refresh queue retries honor the store backoff and preserve their envelope', function (): void {
     $sdk = $this->app->make(Botect::class);
-    expect($sdk->dispatchChallengeListRefresh())->toBeTrue();
-    $delivery = $this->dispatcher->forOperation(Operation::RefreshChallengeList)[0];
+    expect($sdk->dispatchFarmSignatureRefresh())->toBeTrue();
+    $delivery = $this->dispatcher->forOperation(Operation::RefreshFarmSignatures)[0];
     $job = unserialize(serialize(new DeliverJob($delivery)));
     $job->withFakeQueueInteractions();
     $this->transport->result = new Response(503, '<html>outage</html>');
@@ -291,7 +291,7 @@ test('challenge clearance never bypasses an independent cached session block or 
 test('missing Accept is eligible while every other navigation check still applies', function (): void {
     $request = sdkLocalRequest();
     $request->headers->remove('Accept');
-    sdkSeedEnforcement($this->app->make(EnforcementStore::class), $this->app->make(Configuration::class), sdkChallengeListData(['header_shapes' => [HeaderShape::hash(array_keys($request->headers->all()))]]));
+    sdkSeedEnforcement($this->app->make(FarmSignatureStore::class), $this->app->make(Configuration::class), sdkFarmSignatureListData(['signatures' => [HeaderSignature::hash(array_keys($request->headers->all()))]]));
     expect(sdkLocalRun($this->app, $request)->getStatusCode())->toBe(403);
     foreach (['HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest', 'HTTP_PURPOSE' => 'prefetch', 'CONTENT_TYPE' => 'application/json'] as $header => $value) {
         $excluded = sdkLocalRequest(headers: [$header => $value]);
@@ -320,3 +320,18 @@ test('a throwing bundled renderer and rejected target do not prevent a custom ch
     $request->server->set('REQUEST_URI', '/protected?q=raw space');
     expect(sdkLocalRun($this->app, $request)->getStatusCode())->toBe(302);
 });
+
+test('farm signatures are matched without Get verdict when it is switched off', function (bool $getVerdict): void {
+    config(['botect.enforcement.get_verdict' => $getVerdict]);
+    $botect = $this->app->make(Botect::class);
+    $cookie = $botect->sessionCookie($botect->page());
+
+    // A visitor who already has a session: only then would Get verdict run at all.
+    $returning = sdkLocalRequest('GET', ['HTTP_REFERER' => 'https://customer.test/'], [config('botect.cookie_name') => $cookie]);
+    expect(sdkLocalRun($this->app, $returning)->getStatusCode())->toBe(200)
+        ->and(count($this->dispatcher->forOperation(Operation::RefreshVerdict)))->toBe($getVerdict ? 1 : 0)
+        ->and($returning->attributes->has('botect.verdict'))->toBe($getVerdict);
+
+    // The flagged signature is still stopped either way.
+    expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(403);
+})->with([true, false]);

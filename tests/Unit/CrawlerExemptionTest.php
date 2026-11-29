@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use Botect\Actions\MatchChallengeListAction;
-use Botect\ChallengeList;
+use Botect\Actions\MatchFarmSignatureAction;
+use Botect\FarmSignatureList;
 use Botect\ClientIp;
 use Botect\Configuration;
 use Botect\Support\IpRangeSet;
@@ -37,7 +37,7 @@ test('packed CIDR intervals include both boundaries, overlaps and both address f
 });
 
 test('trusted entries cease exempting at their own expiry', function (): void {
-    $snapshot = ChallengeList::fromArray(sdkChallengeListData(['trusted_ranges' => [
+    $snapshot = FarmSignatureList::fromArray(sdkFarmSignatureListData(['trusted_ranges' => [
         ['start' => bin2hex(IpRangeSet::address('8.8.8.0')), 'end' => bin2hex(IpRangeSet::address('8.8.8.255')), 'expires_at' => 1050],
     ]], 1000), now: 1000);
     expect($snapshot->exempt('8.8.8.0', 1049))->toBeTrue()->and($snapshot->exempt('8.8.8.255', 1049))->toBeTrue()
@@ -45,8 +45,8 @@ test('trusted entries cease exempting at their own expiry', function (): void {
 });
 
 test('list eligibility fails open for every uncertain request', function (string $method, ?ClientIp $ip, ?bool $loggedIn, bool $html, bool $excluded): void {
-    $action = new MatchChallengeListAction(new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, localChallengesEnabled: true));
-    expect($action->execute(ChallengeList::fromArray(sdkChallengeListData()), $method, ['host', 'accept', 'user-agent'], $ip, $loggedIn, $html, $excluded)->action)->toBe('allow');
+    $action = new MatchFarmSignatureAction(new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, farmSignaturesEnabled: true));
+    expect($action->execute(FarmSignatureList::fromArray(sdkFarmSignatureListData()), $method, ['host', 'accept', 'user-agent'], $ip, $loggedIn, $html, $excluded)->action)->toBe('allow');
 })->with([
     ['HEAD', new ClientIp('8.8.8.8', 'request'), false, true, false],
     ['POST', new ClientIp('8.8.8.8', 'request'), false, true, false],
@@ -57,11 +57,11 @@ test('list eligibility fails open for every uncertain request', function (string
 ]);
 
 test('shape matching applies the selected action and crawler exemption', function (string $choice): void {
-    $action = new MatchChallengeListAction(new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, localChallengesEnabled: true, localChallengeAction: $choice));
-    $snapshot = ChallengeList::fromArray(sdkChallengeListData(['crawler_cidrs' => ['8.8.8.0/24']]));
+    $action = new MatchFarmSignatureAction(new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, farmSignaturesEnabled: true, farmSignatureAction: $choice));
+    $snapshot = FarmSignatureList::fromArray(sdkFarmSignatureListData(['crawler_cidrs' => ['8.8.8.0/24']]));
     $args = ['GET', ['host', 'accept', 'user-agent']];
     $decision = $action->execute($snapshot, ...[...$args, new ClientIp('9.9.9.9', 'request'), false, true, false]);
-    expect($decision->action)->toBe($choice)->and($decision->reason)->toBe('header_shape')->and($decision->shape)->toBe('c0d7f5f1a627cd7a2a285ebaf4a1ad3c')
+    expect($decision->action)->toBe($choice)->and($decision->reason)->toBe('farm_signature')->and($decision->signature)->toBe('c0d7f5f1a627cd7a2a285ebaf4a1ad3c')
         ->and($action->execute($snapshot, ...[...$args, new ClientIp('8.8.8.8', 'request'), false, true, false])->action)->toBe('allow');
 })->with(['challenge', 'block']);
 

@@ -6,7 +6,7 @@ use Botect\Collector;
 use Botect\Configuration;
 use Botect\Exceptions\SessionMismatchException;
 use Botect\Http\Response;
-use Botect\Support\HeaderShape;
+use Botect\Support\HeaderSignature;
 use Botect\Support\PageTokens;
 use Botect\Testing\ArrayVerdictCache;
 use Botect\Testing\FakeDispatcher;
@@ -286,6 +286,6 @@ test('page-report normalization and local shape hashing share the exact same nam
     $names = ['HOST', 'X-Excluded', 'Accept', 'Host', 'User-Agent'];
     $this->sdk->recordPage($this->sdk->page(), 'GET', '/', $names);
     $normalized = $this->dispatcher->deliveries[0]->payload['header_names'];
-    expect($normalized)->toBe(HeaderShape::normalize($names))
-        ->and(substr(hash('sha256', implode(',', $normalized)), 0, 32))->toBe(HeaderShape::hash($names));
+    expect($normalized)->toBe(HeaderSignature::normalize($names))
+        ->and(substr(hash('sha256', implode(',', $normalized)), 0, 32))->toBe(HeaderSignature::hash($names));
 });

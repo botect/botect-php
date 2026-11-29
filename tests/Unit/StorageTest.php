@@ -1,7 +1,7 @@
 <?php
 
 declare(strict_types=1);
-use Botect\Actions\RefreshChallengeListAction;
+use Botect\Actions\RefreshFarmSignaturesAction;
 use Botect\Botect;
 use Botect\Configuration;
 use Botect\Delivery;
@@ -10,7 +10,7 @@ use Botect\Http\Response;
 use Botect\Operation;
 use Botect\Storage\FileSpool;
 use Botect\Storage\FileVerdictCache;
-use Botect\Storage\MemoryEnforcementStore;
+use Botect\Storage\MemoryFarmSignatureStore;
 use Botect\Testing\ArrayVerdictCache;
 use Botect\Testing\FakeDispatcher;
 use Botect\Tests\FakeTransport;
@@ -133,9 +133,9 @@ test('persistent inconclusive verdicts survive reconstruction and are served wit
 });
 
 test('refresh spool retries wait thirty seconds while preserving the complete original envelope', function (): void {
-    $configuration = new Configuration('pk_test', 'sk_secret', localChallengesEnabled: true);
-    $store = new MemoryEnforcementStore;
-    $refresh = new RefreshChallengeListAction($configuration, $store);
+    $configuration = new Configuration('pk_test', 'sk_secret', farmSignaturesEnabled: true);
+    $store = new MemoryFarmSignatureStore;
+    $refresh = new RefreshFarmSignaturesAction($configuration, $store);
     $delivery = $refresh->delivery();
     $spool = new FileSpool($this->directory);
     $transport = new FakeTransport;

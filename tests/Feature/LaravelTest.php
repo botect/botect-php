@@ -238,7 +238,7 @@ test('report-only respects internal exclusions and enable switches', function (s
         'botect.tracking.enabled' => true,
         'botect.tracking.report_only' => ['*'],
         'botect.ingest_path' => '/internal/events',
-        'botect.enforcement.local_challenges.path' => '/internal/challenge',
+        'botect.enforcement.farm_signatures.path' => '/internal/challenge',
     ]);
     if ($disabled !== '') {
         config([$disabled => false]);
@@ -979,13 +979,13 @@ test('serialized event jobs deliver legacy and stamped payloads unchanged across
     }
 })->with(['v0.1.7' => true, 'stamped' => false]);
 
-test('Laravel challenge-list response allowance is isolated from ordinary API calls', function (): void {
+test('Laravel farm-signature response allowance is isolated from ordinary API calls', function (): void {
     Http::preventStrayRequests();
     $body = '{"padding":"'.str_repeat('x', 300000).'"}';
     Http::fake(['*' => Http::response($body)]);
     $transport = $this->app->make(LaravelHttpTransport::class);
     $client = new ApiClient($this->app->make(Configuration::class), $transport);
-    expect($client->challengeList()['padding'])->toHaveLength(300000);
+    expect($client->farmSignatureList()['padding'])->toHaveLength(300000);
     expect(fn () => $transport->send('GET', 'https://api.botect.ai/v1/test', [], null))->toThrow(DeliveryException::class);
     $retimed = $transport->withResponseLimit(1048576)->withTimeouts(1000, 5000);
     expect($retimed->send('GET', 'https://api.botect.ai/v1/test', [], null)->body)->toBe($body);

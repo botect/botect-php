@@ -5,26 +5,26 @@ declare(strict_types=1);
 namespace Botect\Actions;
 
 use Botect\ApiClient;
-use Botect\ChallengeList;
+use Botect\FarmSignatureList;
 use Botect\Configuration;
 use Botect\Contracts\Dispatcher;
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Botect\Delivery;
 use Botect\Exceptions\DeliveryException;
 use Botect\Operation;
 use Throwable;
 
-final class RefreshChallengeListAction
+final class RefreshFarmSignaturesAction
 {
-    private ?ChallengeList $loaded = null;
+    private ?FarmSignatureList $loaded = null;
 
     private ?array $loadedData = null;
 
     private int $nextAttemptAt = 0;
 
-    public function __construct(private Configuration $configuration, private EnforcementStore $store) {}
+    public function __construct(private Configuration $configuration, private FarmSignatureStore $store) {}
 
-    public function snapshot(): ?ChallengeList
+    public function snapshot(): ?FarmSignatureList
     {
         $state = $this->store->read()['scopes'][$this->configuration->enforcementScope()] ?? [];
         $this->nextAttemptAt = $state['next_attempt_at'] ?? 0;
@@ -34,7 +34,7 @@ final class RefreshChallengeListAction
         }
         if ($this->loadedData !== $data) {
             try {
-                $this->loaded = ChallengeList::fromStored($data, fn (): ?array => $this->store->readCatalogue($data['catalogue_id']));
+                $this->loaded = FarmSignatureList::fromStored($data, fn (): ?array => $this->store->readCatalogue($data['catalogue_id']));
             } catch (Throwable) {
                 return null;
             }
@@ -44,7 +44,7 @@ final class RefreshChallengeListAction
         return $this->loaded;
     }
 
-    public function refreshDue(?ChallengeList $snapshot): bool
+    public function refreshDue(?FarmSignatureList $snapshot): bool
     {
         return $this->nextAttemptAt <= time() && ($snapshot === null || $snapshot->refreshDue());
     }
@@ -61,7 +61,7 @@ final class RefreshChallengeListAction
 
     public function delivery(): ?Delivery
     {
-        if (! $this->configuration->localChallengesEnabled || $this->configuration->privateKey === null) {
+        if (! $this->configuration->farmSignaturesEnabled || $this->configuration->privateKey === null) {
             return null;
         }
         $owner = bin2hex(random_bytes(16));
@@ -78,7 +78,7 @@ final class RefreshChallengeListAction
         });
         $scope = $this->configuration->enforcementScope();
 
-        return $claimed ? Delivery::make(Operation::RefreshChallengeList, 'sdk_list_v1', ['store_scope' => $scope, 'lease_owner' => $owner], $scope.'|'.$owner) : null;
+        return $claimed ? Delivery::make(Operation::RefreshFarmSignatures, 'sdk_list_v1', ['store_scope' => $scope, 'lease_owner' => $owner], $scope.'|'.$owner) : null;
     }
 
     public function dispatch(Dispatcher $dispatcher, bool $lazy = false): bool
@@ -117,7 +117,7 @@ final class RefreshChallengeListAction
     public function execute(Delivery $delivery, ApiClient $client): void
     {
         if (($delivery->payload['store_scope'] ?? null) !== $this->configuration->enforcementScope()
-            || ! is_string($delivery->payload['lease_owner'] ?? null) || ! $this->configuration->localChallengesEnabled) {
+            || ! is_string($delivery->payload['lease_owner'] ?? null) || ! $this->configuration->farmSignaturesEnabled) {
             return;
         }
         $owner = $delivery->payload['lease_owner'];
@@ -147,8 +147,8 @@ final class RefreshChallengeListAction
         $refreshAfter = null;
         try {
             $previous = $this->snapshot();
-            $data = $client->challengeList($previous?->version());
-            $snapshot = ChallengeList::fromArray($data, $previous);
+            $data = $client->farmSignatureList($previous?->version());
+            $snapshot = FarmSignatureList::fromArray($data, $previous);
             $refreshAfter = $data['refresh_after'];
             if ($data['enabled']) {
                 $id = hash('sha256', $this->configuration->enforcementScope().'|'.json_encode($snapshot->toArray(), JSON_THROW_ON_ERROR));

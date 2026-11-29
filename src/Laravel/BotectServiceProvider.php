@@ -10,13 +10,13 @@ use Botect\Botect;
 use Botect\Configuration;
 use Botect\Contracts\ChallengeRenderer;
 use Botect\Contracts\Dispatcher;
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Botect\Contracts\HttpTransport;
 use Botect\Contracts\VerdictCache;
 use Botect\Delivery\DeferredDispatcher;
 use Botect\Laravel\ClientIp\ClientIpResolverFactory;
 use Botect\Laravel\Commands\FlushCommand;
-use Botect\Laravel\Commands\RefreshChallengeListCommand;
+use Botect\Laravel\Commands\RefreshFarmSignaturesCommand;
 use Botect\Laravel\Contracts\ClientIpResolver;
 use Botect\Laravel\Contracts\VerdictHandler;
 use Botect\Laravel\Http\ChallengeController;
@@ -56,22 +56,22 @@ final class BotectServiceProvider extends ServiceProvider
             maxBodyBytes: (int) $app['config']->get('botect.max_body_bytes'),
             deliveryConnectTimeoutMs: (int) $app['config']->get('botect.delivery_connect_timeout_ms', 1000),
             deliveryTimeoutMs: (int) $app['config']->get('botect.delivery_timeout_ms', 5000),
-            localChallengesEnabled: (bool) $app['config']->get('botect.enforcement.local_challenges.enabled', false),
-            localChallengeAction: $app['config']->get('botect.enforcement.local_challenges.action', 'challenge'),
-            challengePath: $app['config']->get('botect.enforcement.local_challenges.path', '/_botect/challenge'),
-            clearanceSeconds: (int) $app['config']->get('botect.enforcement.local_challenges.clearance_seconds', 1800),
+            farmSignaturesEnabled: (bool) $app['config']->get('botect.enforcement.farm_signatures.enabled', false),
+            farmSignatureAction: $app['config']->get('botect.enforcement.farm_signatures.action', 'challenge'),
+            challengePath: $app['config']->get('botect.enforcement.farm_signatures.path', '/_botect/challenge'),
+            clearanceSeconds: (int) $app['config']->get('botect.enforcement.farm_signatures.clearance_seconds', 1800),
         ));
         $this->app->singletonIf(HttpTransport::class, fn ($app): HttpTransport => new LaravelHttpTransport($app->make(Factory::class), $app->make(Configuration::class)));
         $this->app->singletonIf(VerdictCache::class, fn ($app): VerdictCache => new LaravelVerdictCache($app['cache']->store($app['config']->get('botect.cache_store')), $app->make(Configuration::class)->namespace()));
-        $this->app->singletonIf(EnforcementStore::class, fn ($app) => new LaravelEnforcementStore($app['cache']->store($app['config']->get('botect.cache_store')), $app->make(Configuration::class)->enforcementScope()));
-        $this->app->singletonIf(ChallengeRenderer::class, fn ($app) => $app->make($app['config']->get('botect.enforcement.local_challenges.renderer', ChallengePage::class)));
+        $this->app->singletonIf(FarmSignatureStore::class, fn ($app) => new LaravelFarmSignatureStore($app['cache']->store($app['config']->get('botect.cache_store')), $app->make(Configuration::class)->enforcementScope()));
+        $this->app->singletonIf(ChallengeRenderer::class, fn ($app) => $app->make($app['config']->get('botect.enforcement.farm_signatures.renderer', ChallengePage::class)));
         $this->app->scopedIf(Dispatcher::class, function ($app): Dispatcher {
             return match ($app['config']->get('botect.delivery')) {
                 'deferred' => new DeferredDispatcher((new DeliverAction(
                     new ApiClient($app->make(Configuration::class), $app->make(HttpTransport::class)),
                     $app->make(VerdictCache::class),
                     $app->make(Configuration::class),
-                    $app->make(EnforcementStore::class),
+                    $app->make(FarmSignatureStore::class),
                 ))->execute(...)),
                 'queue' => new QueueDispatcher($app->make(Bus::class), $app['config'], $app->make(LoggerInterface::class), $app['cache']->store()),
                 'spool' => new FileSpool(rtrim($app['config']->get('botect.storage_path'), '/').'/'.$app->make(Configuration::class)->namespace().'/spool', (int) $app['config']->get('botect.spool_capacity')),
@@ -80,7 +80,7 @@ final class BotectServiceProvider extends ServiceProvider
         });
         $this->app->singletonIf(ClientIpResolver::class, fn ($app): ClientIpResolver => ClientIpResolverFactory::make($app));
         $this->app->singletonIf(VerdictHandler::class, fn ($app): VerdictHandler => $app->make($app['config']->get('botect.enforcement.handler')));
-        $this->app->scoped(Botect::class, fn ($app): Botect => new Botect($app->make(Configuration::class), $app->make(Dispatcher::class), $app->make(VerdictCache::class), $app->make(HttpTransport::class), $app->make(EnforcementStore::class), static function (string $event, array $context) use ($app): void {
+        $this->app->scoped(Botect::class, fn ($app): Botect => new Botect($app->make(Configuration::class), $app->make(Dispatcher::class), $app->make(VerdictCache::class), $app->make(HttpTransport::class), $app->make(FarmSignatureStore::class), static function (string $event, array $context) use ($app): void {
             $app->make(LoggerInterface::class)->info($event, $context);
         }));
     }
@@ -112,13 +112,13 @@ final class BotectServiceProvider extends ServiceProvider
             $router->post($path, IngestController::class)->name('botect.ingest');
         }
         // Resolve configuration at boot so invalid local actions cannot be swallowed by middleware.
-        if (! in_array(config('botect.enforcement.local_challenges.action', 'challenge'), ['challenge', 'block'], true)) {
-            throw new InvalidArgumentException('Invalid local challenge action.');
+        if (! in_array(config('botect.enforcement.farm_signatures.action', 'challenge'), ['challenge', 'block'], true)) {
+            throw new InvalidArgumentException('Invalid farm signature action.');
         }
-        if (config('botect.enforcement.local_challenges.enabled')) {
+        if (config('botect.enforcement.farm_signatures.enabled')) {
             EncryptCookies::except(['botect_challenge_pass']);
         }
-        if (! $this->app->routesAreCached() && config('botect.enforcement.local_challenges.enabled') && config('botect.server_ingest_enabled') && config('botect.site_key')) {
+        if (! $this->app->routesAreCached() && config('botect.enforcement.farm_signatures.enabled') && config('botect.server_ingest_enabled') && config('botect.site_key')) {
             $router->post($this->app->make(Configuration::class)->challengePath, ChallengeController::class)->name('botect.challenge');
         }
         if (config('botect.server_ingest_enabled')) {
@@ -135,7 +135,7 @@ final class BotectServiceProvider extends ServiceProvider
             return '<?php echo config("botect.site_key") ? app(\\Botect\\Botect::class)->collector(request()->attributes->get("botect.page"), '.$nonce.') : ""; ?>';
         });
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushCommand::class, RefreshChallengeListCommand::class]);
+            $this->commands([FlushCommand::class, RefreshFarmSignaturesCommand::class]);
         }
     }
 

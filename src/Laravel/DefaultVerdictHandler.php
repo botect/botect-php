@@ -21,7 +21,7 @@ final class DefaultVerdictHandler implements VerdictHandler
         $botect = app(Botect::class);
         $page = $request->attributes->get('botect.page');
         $ip = $request->attributes->get('botect.client_ip');
-        if (! $botect->configuration->localChallengesEnabled || ! $page instanceof Page || ! $ip instanceof ClientIp
+        if (! $botect->configuration->farmSignaturesEnabled || ! $page instanceof Page || ! $ip instanceof ClientIp
             || $ip->inferred || ! IpRangeSet::publicAddress($ip->ip)) {
             return null;
         }

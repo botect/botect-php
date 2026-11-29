@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Botect\Laravel;
 
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Closure;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository;
 use RuntimeException;
 
-final readonly class LaravelEnforcementStore implements EnforcementStore
+final readonly class LaravelFarmSignatureStore implements FarmSignatureStore
 {
     public function __construct(private Repository $cache, private string $scope) {}
 
