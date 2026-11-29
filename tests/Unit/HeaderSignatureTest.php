@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Botect\Support\HeaderShape;
+use Botect\Support\HeaderSignature;
 
 $fixtures = json_decode(<<<'JSON'
 [
@@ -17,7 +17,7 @@ JSON, true, 32, JSON_THROW_ON_ERROR);
 
 foreach ($fixtures as $fixture) {
     test('shared shape fixture '.$fixture['case'], function () use ($fixture): void {
-        expect(HeaderShape::normalize($fixture['header_names']))->toBe($fixture['normalized'])
-            ->and(HeaderShape::hash($fixture['header_names']))->toBe($fixture['shape']);
+        expect(HeaderSignature::normalize($fixture['header_names']))->toBe($fixture['normalized'])
+            ->and(HeaderSignature::hash($fixture['header_names']))->toBe($fixture['shape']);
     });
 }

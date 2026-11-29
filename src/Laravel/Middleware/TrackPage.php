@@ -27,7 +27,7 @@ final readonly class TrackPage
         $reportOnly = false;
         $started = hrtime(true);
         try {
-            $excluded = $request->is(ltrim((string) config('botect.ingest_path'), '/'), ltrim((string) config('botect.enforcement.local_challenges.path', '/_botect/challenge'), '/'));
+            $excluded = $request->is(ltrim((string) config('botect.ingest_path'), '/'), ltrim((string) config('botect.enforcement.farm_signatures.path', '/_botect/challenge'), '/'));
             $reportOnly = ! $request->isMethod('GET')
                 && $request->is(...config('botect.tracking.report_only', []));
             $configuredExclusion = false;

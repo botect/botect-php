@@ -20,7 +20,7 @@ final class ChallengeController
     public function __invoke(Request $request): Response
     {
         try {
-            if (! config('botect.enforcement.local_challenges.enabled') || ! config('botect.server_ingest_enabled')) {
+            if (! config('botect.enforcement.farm_signatures.enabled') || ! config('botect.server_ingest_enabled')) {
                 return self::privateResponse(response('', 404));
             }
             if (! $request->isJson() || strlen($request->getContent()) > 4096

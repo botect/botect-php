@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Botect\Storage;
 
-use Botect\Contracts\EnforcementStore;
+use Botect\Contracts\FarmSignatureStore;
 use Closure;
 use RuntimeException;
 
-final readonly class FileEnforcementStore implements EnforcementStore
+final readonly class FileFarmSignatureStore implements FarmSignatureStore
 {
     public function __construct(private string $directory) {}
 

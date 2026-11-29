@@ -15,7 +15,7 @@ use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 
 beforeEach(function (): void {
-    $this->config = new Configuration('pk_test', 'sk_secret', localChallengesEnabled: true);
+    $this->config = new Configuration('pk_test', 'sk_secret', farmSignaturesEnabled: true);
     $this->sdk = new Botect($this->config, new FakeDispatcher, new ArrayVerdictCache, new FakeTransport);
     $this->page = $this->sdk->page(loggedIn: false);
     $this->tokens = new ChallengeTokens($this->config);
@@ -68,11 +68,11 @@ test('IPv6 clearance binds only the configured network and the renderer escapes 
 });
 
 test('configuration validates action and preserves all local fields when retimed', function (): void {
-    expect(fn () => new Configuration('pk_test', localChallengeAction: 'deny'))->toThrow(InvalidArgumentException::class)
+    expect(fn () => new Configuration('pk_test', farmSignatureAction: 'deny'))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new Configuration('pk_test', clearanceSeconds: 59))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new Configuration('pk_test', clearanceSeconds: 3601))->toThrow(InvalidArgumentException::class);
-    $copy = (new Configuration('pk_test', 'sk_secret', localChallengesEnabled: true, localChallengeAction: 'block', challengePath: '/verify', clearanceSeconds: 60))->withTimeouts(300, 900);
-    expect([$copy->localChallengesEnabled, $copy->localChallengeAction, $copy->challengePath, $copy->clearanceSeconds])->toBe([true, 'block', '/verify', 60]);
+    $copy = (new Configuration('pk_test', 'sk_secret', farmSignaturesEnabled: true, farmSignatureAction: 'block', challengePath: '/verify', clearanceSeconds: 60))->withTimeouts(300, 900);
+    expect([$copy->farmSignaturesEnabled, $copy->farmSignatureAction, $copy->challengePath, $copy->clearanceSeconds])->toBe([true, 'block', '/verify', 60]);
 });
 
 test('challenge logging exposes only permitted fields and ignores callback failure', function (): void {
@@ -81,10 +81,10 @@ test('challenge logging exposes only permitted fields and ignores callback failu
         $records[] = [$event, $context];
         throw new RuntimeException('Logger down');
     });
-    $sdk->logChallenge('challenge_issued', 'crowd', $this->ip, 'header_shape', str_repeat('a', 32));
+    $sdk->logChallenge('challenge_issued', 'crowd', $this->ip, 'farm_signature', str_repeat('a', 32));
     $sdk->logChallenge('clearance_issued', 'verdict', $this->ip);
     expect($records)->toBe([
-        ['challenge_issued', ['source' => 'crowd', 'network_prefix' => '8.8.8.0/24', 'reason' => 'header_shape', 'shape' => str_repeat('a', 32)]],
+        ['challenge_issued', ['source' => 'crowd', 'network_prefix' => '8.8.8.0/24', 'reason' => 'farm_signature', 'signature' => str_repeat('a', 32)]],
         ['clearance_issued', ['source' => 'verdict', 'network_prefix' => '8.8.8.0/24']],
     ]);
 });
