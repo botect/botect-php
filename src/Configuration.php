@@ -26,7 +26,12 @@ final readonly class Configuration
         public string $farmSignatureAction = 'challenge',
         public string $challengePath = '/_botect/challenge',
         public int $clearanceSeconds = 1800,
+        public bool $addressListsEnabled = false,
+        public string $addressListBlockAction = 'block',
     ) {
+        if (! in_array($addressListBlockAction, ['block', 'challenge'], true) || ($addressListsEnabled && $privateKey === null)) {
+            throw new InvalidArgumentException('Invalid address-list block action or missing private key.');
+        }
         if (! in_array($farmSignatureAction, ['challenge', 'block'], true) || $clearanceSeconds < 60 || $clearanceSeconds > 3600
             || ! preg_match('~^/(?!/)[a-zA-Z0-9/_-]+$~D', $challengePath) || $challengePath === $ingestPath) {
             throw new InvalidArgumentException('Invalid farm signature action, challenge path or clearance lifetime.');
@@ -57,7 +62,7 @@ final readonly class Configuration
     /** The same configuration with different HTTP limits, validated again. */
     public function withTimeouts(int $connectTimeoutMs, int $timeoutMs): self
     {
-        return new self($this->siteKey, $this->privateKey, $this->apiUrl, $this->collectorUrl, $this->serverIngestEnabled, $this->ingestPath, $connectTimeoutMs, $timeoutMs, $this->verdictTtl, $this->pageTokenTtl, $this->maxBodyBytes, $this->deliveryConnectTimeoutMs, $this->deliveryTimeoutMs, $this->farmSignaturesEnabled, $this->farmSignatureAction, $this->challengePath, $this->clearanceSeconds);
+        return new self($this->siteKey, $this->privateKey, $this->apiUrl, $this->collectorUrl, $this->serverIngestEnabled, $this->ingestPath, $connectTimeoutMs, $timeoutMs, $this->verdictTtl, $this->pageTokenTtl, $this->maxBodyBytes, $this->deliveryConnectTimeoutMs, $this->deliveryTimeoutMs, $this->farmSignaturesEnabled, $this->farmSignatureAction, $this->challengePath, $this->clearanceSeconds, $this->addressListsEnabled, $this->addressListBlockAction);
     }
 
     public function enforcementScope(): string

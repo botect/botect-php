@@ -2,6 +2,17 @@
 
 Notable changes to `botect/botect-php` are documented here. This changelog covers the PHP package; see the [Botect platform changelog](https://docs.botect.ai/changelog) for API and platform updates.
 
+## Unreleased
+
+### Added
+
+- Opt-in local enforcement of project block and challenge addresses and farm ranges in Laravel and plain PHP. The SDK checks a complete, independently refreshed snapshot before session verdicts and farm signatures. Address denials produce local logs and no scored page report.
+- `matchAddressList()`, `refreshAddressLists()`, `dispatchAddressListRefresh()`, and the Laravel `botect:refresh-address-lists {--dispatch}` warm-up command.
+
+### Fixed
+
+- Address-list refresh supports text-backed Laravel caches, batches compilation and renewal, and reclaims build artifacts. Exhausted deferred drains release their refresh lease, and blocking warm-up checks snapshot expiry after cleanup.
+
 ## v0.4.0 — 2026-11-29
 
 ### Changed

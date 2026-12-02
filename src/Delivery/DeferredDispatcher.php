@@ -7,6 +7,7 @@ namespace Botect\Delivery;
 use Botect\Contracts\Dispatcher;
 use Botect\Delivery;
 use Botect\FlushResult;
+use Botect\Operation;
 use Closure;
 use InvalidArgumentException;
 use Throwable;
@@ -23,7 +24,7 @@ final class DeferredDispatcher implements Dispatcher
     private bool $shutdownRegistered = false;
 
     /** @param Closure(Delivery): void $send */
-    public function __construct(private readonly Closure $send, private readonly int $capacity = 10, private readonly int $budgetMs = 1000, private readonly int $maxBytes = 1048576)
+    public function __construct(private readonly Closure $send, private readonly int $capacity = 10, private readonly int $budgetMs = 1000, private readonly int $maxBytes = 1048576, private readonly ?Closure $sendAddressRefresh = null)
     {
         if ($capacity < 1 || $budgetMs < 1 || $maxBytes < 1) {
             throw new InvalidArgumentException('Deferred delivery limits must be positive.');
@@ -66,14 +67,16 @@ final class DeferredDispatcher implements Dispatcher
         $sent = $failed = 0;
         try {
             foreach ($pending as $delivery) {
-                if ((hrtime(true) - $started) / 1000000 >= $this->budgetMs) {
-                    $failed++;
-
-                    continue;
-                }
+                $deadline = $started + $this->budgetMs * 1000000;
+                $exhausted = hrtime(true) >= $deadline;
                 try {
-                    ($this->send)($delivery);
-                    $sent++;
+                    if ($delivery->operation === Operation::RefreshAddressLists && $this->sendAddressRefresh !== null) {
+                        // Even an exhausted drain must release the refresh reservation.
+                        ($this->sendAddressRefresh)($delivery, $deadline);
+                    } elseif (! $exhausted) {
+                        ($this->send)($delivery);
+                    }
+                    $exhausted ? $failed++ : $sent++;
                 } catch (Throwable) {
                     $failed++;
                 }

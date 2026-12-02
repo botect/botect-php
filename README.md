@@ -348,7 +348,7 @@ Then change the existing tracking settings in `config/botect.php`:
 
 With `scope` set to `web`, the provider adds tracking to the `web` middleware group and registers `POST /_botect/events`. Eligible successful HTML GET responses receive a signed HttpOnly session cookie and a collector configured to use that local endpoint. Browser forwarding and page observations use the configured delivery mode.
 
-To report non-GET requests without changing their responses, add `tracking.report_only => ['song/*/lyrics']` (default `[]`). Patterns use Laravel's request-path matching and override `tracking.except`; the ingest and challenge paths, enable switches, and middleware scope still apply. Matching requests use the normal asynchronous page-report delivery for any returned status, including JSON and error responses. Their bodies, cookies, cache headers, and validators remain untouched, and no collector is injected. The report payload does not include the response status. GET behavior is unchanged.
+To report non-GET requests without changing their responses, add `tracking.report_only => ['song/*/lyrics']` (default `[]`). Patterns use Laravel's request-path matching and override `tracking.except`; the ingest and challenge paths, enable switches, and middleware scope still apply. Address-list denials skip reporting. Other matching requests use the normal asynchronous page-report delivery for any returned status, including JSON and error responses. Their bodies, cookies, cache headers, and validators remain untouched, and no collector is injected. The report payload does not include the response status. GET behavior is unchanged.
 
 For these reports, a valid `X-Botect-Session` header attaches the observation to that browser session. Tokens must contain 1–128 letters, digits, underscores or hyphens. An absent or invalid header falls back to the existing signed session cookie; without a valid cookie, each request gets a fresh session. Header tokens do not count as retained session cookies. This requires backend support for non-GET reports without beacon expectations.
 
@@ -744,6 +744,120 @@ if ($decision->action !== 'allow' && ! $cleared) {
 }
 // Continue your application. A surrounding tracking integration must reuse $page
 // and skip a second report when the original GET was already accepted above.
+```
+
+## Project address lists (opt-in)
+
+Set `botect.enforcement.enabled` and `botect.enforcement.address_lists.enabled` to
+`true` and configure a private key. Install `botect.enforce` on each web or API
+route group that needs protection, after session/authentication middleware and
+before application response caches. The SDK checks the visitor before Get verdict
+and farm signatures, including on the first POST. Tracking, server ingest and
+farm signatures can all be off. Internal ingest and proof routes are skipped.
+
+Only an explicitly signed-out visitor with a trustworthy, globally routable
+address is eligible. A missing or failing login resolver returns unknown and
+skips the check. Configure the client-IP resolver for your proxy. Live trusted
+ranges and the entire published crawler catalogue exempt a visitor, including
+crawlers disallowed by the project's ordinary crawler policy.
+
+A live block address gets a private plain 403 on every method. To soften it,
+set `enforcement.address_lists.block_action` to `challenge` (default `block`).
+Challenge addresses and farm ranges use the same challenge. An uncleared HTML
+navigation GET receives the challenge page. Other uncleared requests receive a
+private plain 403 without a ticket or replay. HEAD has an empty body. The path,
+renderer and clearance lifetime come from `enforcement.farm_signatures` even
+when farm matching is off. A signed clearance applies across challenge sources
+where clearance is honored. Independent hard blocks and session delays still apply.
+
+On first use the SDK allows through the address check until a complete snapshot
+is ready. Persistent stores refresh on eligible traffic, normally after five
+minutes. Individual deadlines apply on every lookup and the whole snapshot
+expires after 30 minutes. Warm a quiet site explicitly with
+`php artisan botect:refresh-address-lists`. Add `--dispatch` to submit background
+work. Pending pages and index compilation resume at checkpoints. Queue/spool
+workers use an eight-second work budget and deferred delivery uses the remainder
+of its drain. A custom HTTP transport without timeout control makes at most one
+call per invocation and can overrun that allowance. An instance-local memory
+store requires explicit refresh. Blocking warm-up returns success only while the
+published snapshot is usable. Laravel caches store index artifacts as ASCII and
+remove staging data and retired generations in batches.
+
+Address denials produce local `block_issued`, `challenge_issued`, or
+`challenge_refused` events with `source=address_list`, the matched reason, and
+a /24 or /64 network prefix. Proof produces `clearance_issued` with the source
+and prefix. Even a report-only POST produces no page hit, billable visitor,
+renewal evidence or dashboard stop count when denied. A membership can expire
+while the SDK is enforcing it.
+
+Deploy the backend first. Upgrade and restart queue/spool consumers before
+enabling producers of `refresh_address_lists`. Before rolling workers back to
+v0.4.0, disable producers and drain queued, delayed, retrying and spooled refreshes.
+
+### Plain PHP address enforcement
+
+Use the origin, signed cookie, request classification and verifier from the
+plain PHP mounting example above. Supply a private storage directory shared by
+the request and maintenance processes. For example:
+
+```php
+$config = new Configuration($siteKey, $privateKey, addressListsEnabled: true);
+$botect = Botect::create($config, storageDirectory: __DIR__.'/var/botect',
+    challengeLogger: static function (string $event, array $fields): void {
+        error_log(json_encode([$event, $fields], JSON_THROW_ON_ERROR));
+    });
+$tokens = new ChallengeTokens($config);
+// In a separate CLI maintenance process:
+$ready = $botect->refreshAddressLists();
+```
+
+Mount the same-origin JSON POST handler for `VerifyChallengeAction` shown above
+at `$config->challengePath`. After checking the proof, accept its verified
+`source` only when the corresponding feature is enabled (`address_list` here,
+or `crowd` and `verdict` for farm signatures with ingest). Issue the signed
+clearance cookie and log its source as in that handler.
+
+On application requests, place this branch before verdicts, farm signatures and
+page reporting. Use the actual nullable login state from your application.
+
+```php
+if (!in_array($path, [$config->ingestPath, $config->challengePath], true)) {
+    $decision = $botect->matchAddressList($ip, $loggedIn);
+    $cleared = $decision->action === 'challenge' && $session !== null
+        && $tokens->hasClearance($_COOKIE['botect_challenge_pass'] ?? '',
+            $session, $ip, $ua, $origin); // $session came from sessionToken($sessionCookie).
+    if ($decision->action !== 'allow' && !$cleared) {
+        $noStore();
+        http_response_code(403);
+        $event = $decision->action === 'block' ? 'block_issued' : 'challenge_refused';
+        $body = $method === 'HEAD' ? '' : 'Forbidden';
+        header('Content-Type: text/plain; charset=UTF-8');
+        $prefetch = preg_match('/\b(prefetch|prerender)\b/i',
+            ($_SERVER['HTTP_SEC_PURPOSE'] ?? '').' '.($_SERVER['HTTP_PURPOSE'] ?? ''));
+        $navigation = strtolower($_SERVER['HTTP_SEC_FETCH_MODE'] ?? 'navigate') === 'navigate'
+            && in_array(strtolower($_SERVER['HTTP_SEC_FETCH_DEST'] ?? 'document'), ['document', 'iframe', 'frame'], true);
+        if ($decision->action === 'challenge' && $method === 'GET' && $htmlNavigation && $navigation && !$prefetch) {
+            try {
+                $page = $botect->page($sessionCookie, false);
+                $ticket = $tokens->issue($page, $ip, $ua, $origin, $uri, 'address_list');
+                $nonce = bin2hex(random_bytes(18));
+                $html = (new ChallengePage)->render($ticket + [
+                    'verification_path' => $config->challengePath, 'csp_nonce' => $nonce,
+                ]);
+                setcookie('botect_server_session', $botect->sessionCookie($page), $cookieOptions);
+                header('Content-Type: text/html; charset=UTF-8');
+                header("Content-Security-Policy: default-src 'none'; script-src 'nonce-{$nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+                $body = $html;
+                $event = 'challenge_issued';
+            } catch (\Throwable) {
+                // Send the private plain refusal prepared above.
+            }
+        }
+        $botect->logChallenge($event, 'address_list', $ip, $decision->reason);
+        echo $body;
+        exit;
+    }
+}
 ```
 
 ## Configuration reference
