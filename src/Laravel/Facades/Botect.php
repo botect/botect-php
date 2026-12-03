@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Facade;
 /**
  * @method static \Botect\Verdict verdict(string $sessionToken, array $context = [], ?bool $loggedIn = null)
  * @method static \Botect\Verdict lookupVerdict(string $sessionToken, array $context = [], ?bool $loggedIn = null)
+ * @method static \Botect\AddressListDecision matchAddressList(?\Botect\ClientIp $clientIp, ?bool $loggedIn)
+ * @method static bool refreshAddressLists()
+ * @method static bool dispatchAddressListRefresh()
  * @method static bool refreshFarmSignatures()
  * @method static bool dispatchFarmSignatureRefresh()
  * @method static \Botect\FarmSignatureDecision matchFarmSignature(string $method, array $headerNames, ?\Botect\ClientIp $clientIp, ?bool $loggedIn, string $userAgent, bool $htmlNavigation, bool $excluded = false)

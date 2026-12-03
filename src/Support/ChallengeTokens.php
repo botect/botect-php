@@ -28,7 +28,7 @@ final readonly class ChallengeTokens
 
     public function issue(Page $page, ClientIp $ip, string $userAgent, string $origin, string $returnTo, string $source = 'crowd', ?int $now = null): array
     {
-        if (! in_array($source, ['crowd', 'verdict'], true)) {
+        if (! in_array($source, ['crowd', 'verdict', 'address_list'], true) || ($source === 'address_list' && ! $this->configuration->addressListsEnabled)) {
             throw new InvalidArgumentException('Invalid challenge source.');
         }
         $now ??= time();
@@ -46,7 +46,8 @@ final readonly class ChallengeTokens
             if ($data === null || ($data['session'] ?? null) !== $session || ! is_string($data['binding'] ?? null)
                 || ! hash_equals($this->binding($ip, $userAgent, $origin, false), $data['binding'])
                 || ! is_string($data['nonce'] ?? null) || ! preg_match('/^[A-Za-z0-9_-]{43}$/D', $data['nonce'])
-                || ! is_string($data['return_to'] ?? null) || ! in_array($data['source'] ?? null, ['crowd', 'verdict'], true)) {
+                || ! is_string($data['return_to'] ?? null) || ! in_array($data['source'] ?? null, ['crowd', 'verdict', 'address_list'], true)
+                || ($data['source'] === 'address_list' && ! $this->configuration->addressListsEnabled)) {
                 return null;
             }
             self::returnTarget($data['return_to']);

@@ -8,6 +8,7 @@ use Botect\Actions\DeliverAction;
 use Botect\ApiClient;
 use Botect\Botect;
 use Botect\Configuration;
+use Botect\Contracts\AddressListStore;
 use Botect\Contracts\ChallengeRenderer;
 use Botect\Contracts\Dispatcher;
 use Botect\Contracts\FarmSignatureStore;
@@ -16,6 +17,7 @@ use Botect\Contracts\VerdictCache;
 use Botect\Delivery\DeferredDispatcher;
 use Botect\Laravel\ClientIp\ClientIpResolverFactory;
 use Botect\Laravel\Commands\FlushCommand;
+use Botect\Laravel\Commands\RefreshAddressListsCommand;
 use Botect\Laravel\Commands\RefreshFarmSignaturesCommand;
 use Botect\Laravel\Contracts\ClientIpResolver;
 use Botect\Laravel\Contracts\VerdictHandler;
@@ -59,20 +61,24 @@ final class BotectServiceProvider extends ServiceProvider
             farmSignaturesEnabled: (bool) $app['config']->get('botect.enforcement.farm_signatures.enabled', false),
             farmSignatureAction: $app['config']->get('botect.enforcement.farm_signatures.action', 'challenge'),
             challengePath: $app['config']->get('botect.enforcement.farm_signatures.path', '/_botect/challenge'),
+            addressListsEnabled: (bool) $app['config']->get('botect.enforcement.address_lists.enabled', false),
+            addressListBlockAction: $app['config']->get('botect.enforcement.address_lists.block_action', 'block'),
             clearanceSeconds: (int) $app['config']->get('botect.enforcement.farm_signatures.clearance_seconds', 1800),
         ));
         $this->app->singletonIf(HttpTransport::class, fn ($app): HttpTransport => new LaravelHttpTransport($app->make(Factory::class), $app->make(Configuration::class)));
         $this->app->singletonIf(VerdictCache::class, fn ($app): VerdictCache => new LaravelVerdictCache($app['cache']->store($app['config']->get('botect.cache_store')), $app->make(Configuration::class)->namespace()));
         $this->app->singletonIf(FarmSignatureStore::class, fn ($app) => new LaravelFarmSignatureStore($app['cache']->store($app['config']->get('botect.cache_store')), $app->make(Configuration::class)->enforcementScope()));
+        $this->app->singletonIf(AddressListStore::class, fn ($app) => new LaravelAddressListStore($app['cache']->store($app['config']->get('botect.cache_store'))));
         $this->app->singletonIf(ChallengeRenderer::class, fn ($app) => $app->make($app['config']->get('botect.enforcement.farm_signatures.renderer', ChallengePage::class)));
         $this->app->scopedIf(Dispatcher::class, function ($app): Dispatcher {
             return match ($app['config']->get('botect.delivery')) {
-                'deferred' => new DeferredDispatcher((new DeliverAction(
+                'deferred' => $this->deferred(new DeliverAction(
                     new ApiClient($app->make(Configuration::class), $app->make(HttpTransport::class)),
                     $app->make(VerdictCache::class),
                     $app->make(Configuration::class),
                     $app->make(FarmSignatureStore::class),
-                ))->execute(...)),
+                    $app['config']->get('botect.enforcement.address_lists.enabled') ? $app->make(AddressListStore::class) : null,
+                )),
                 'queue' => new QueueDispatcher($app->make(Bus::class), $app['config'], $app->make(LoggerInterface::class), $app['cache']->store()),
                 'spool' => new FileSpool(rtrim($app['config']->get('botect.storage_path'), '/').'/'.$app->make(Configuration::class)->namespace().'/spool', (int) $app['config']->get('botect.spool_capacity')),
                 default => throw new InvalidArgumentException('Unknown Botect delivery driver.'),
@@ -82,7 +88,12 @@ final class BotectServiceProvider extends ServiceProvider
         $this->app->singletonIf(VerdictHandler::class, fn ($app): VerdictHandler => $app->make($app['config']->get('botect.enforcement.handler')));
         $this->app->scoped(Botect::class, fn ($app): Botect => new Botect($app->make(Configuration::class), $app->make(Dispatcher::class), $app->make(VerdictCache::class), $app->make(HttpTransport::class), $app->make(FarmSignatureStore::class), static function (string $event, array $context) use ($app): void {
             $app->make(LoggerInterface::class)->info($event, $context);
-        }));
+        }, $app['config']->get('botect.enforcement.address_lists.enabled') ? $app->make(AddressListStore::class) : null));
+    }
+
+    private function deferred(DeliverAction $action): DeferredDispatcher
+    {
+        return new DeferredDispatcher($action->execute(...), sendAddressRefresh: $action->executeBefore(...));
     }
 
     public function boot(Router $router): void
@@ -115,13 +126,20 @@ final class BotectServiceProvider extends ServiceProvider
         if (! in_array(config('botect.enforcement.farm_signatures.action', 'challenge'), ['challenge', 'block'], true)) {
             throw new InvalidArgumentException('Invalid farm signature action.');
         }
-        if (config('botect.enforcement.farm_signatures.enabled')) {
+        if (! in_array(config('botect.enforcement.address_lists.block_action', 'block'), ['block', 'challenge'], true)) {
+            throw new InvalidArgumentException('Invalid address-list block action.');
+        }
+        $addressEnabled = (bool) config('botect.enforcement.address_lists.enabled', false);
+        if ($addressEnabled) {
+            $this->app->make(Configuration::class);
+        }
+        if (config('botect.enforcement.farm_signatures.enabled') || $addressEnabled) {
             EncryptCookies::except(['botect_challenge_pass']);
         }
-        if (! $this->app->routesAreCached() && config('botect.enforcement.farm_signatures.enabled') && config('botect.server_ingest_enabled') && config('botect.site_key')) {
+        if (! $this->app->routesAreCached() && ($addressEnabled || (config('botect.enforcement.farm_signatures.enabled') && config('botect.server_ingest_enabled') && config('botect.site_key')))) {
             $router->post($this->app->make(Configuration::class)->challengePath, ChallengeController::class)->name('botect.challenge');
         }
-        if (config('botect.server_ingest_enabled')) {
+        if (config('botect.server_ingest_enabled') || $addressEnabled) {
             // A bad client_ip value fails here, at boot, rather than turning
             // every tracked page and ingest request into a swallowed error.
             $this->app->make(ClientIpResolver::class);
@@ -135,7 +153,7 @@ final class BotectServiceProvider extends ServiceProvider
             return '<?php echo config("botect.site_key") ? app(\\Botect\\Botect::class)->collector(request()->attributes->get("botect.page"), '.$nonce.') : ""; ?>';
         });
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushCommand::class, RefreshFarmSignaturesCommand::class]);
+            $this->commands([FlushCommand::class, RefreshFarmSignaturesCommand::class, RefreshAddressListsCommand::class]);
         }
     }
 

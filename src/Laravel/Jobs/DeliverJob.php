@@ -65,7 +65,7 @@ final class DeliverJob implements ShouldBeUnique, ShouldQueue
             // that finally fails is reported, once, by failed() with its reason.
             $backoff = $this->backoff();
             $delay = $backoff[min($this->attempts() - 1, count($backoff) - 1)];
-            $this->release($this->delivery->operation === Operation::RefreshFarmSignatures ? max($delay, $exception->retryAfterSeconds) : $delay);
+            $this->release(in_array($this->delivery->operation, [Operation::RefreshFarmSignatures, Operation::RefreshAddressLists], true) ? max($delay, $exception->retryAfterSeconds) : $delay);
         }
     }
 

@@ -6,7 +6,9 @@ namespace Botect;
 
 use Botect\Contracts\HttpTransport;
 use Botect\Contracts\ResponseLimitAwareTransport;
+use Botect\Contracts\TimeoutAwareTransport;
 use Botect\Exceptions\DeliveryException;
+use Botect\Support\AddressListFormat;
 use Botect\Support\SessionToken;
 use InvalidArgumentException;
 use Throwable;
@@ -81,6 +83,43 @@ final readonly class ApiClient
         } catch (Throwable $exception) {
             throw new DeliveryException(false, previous: $exception);
         }
+    }
+
+    public function addressListRead(?string $version, ?int $page, int $connectMs, int $totalMs): \stdClass
+    {
+        if ($this->configuration->privateKey === null || ($version !== null && ! preg_match('/^[a-f0-9]{64}$/D', $version))
+            || ($page !== null && ($version === null || $page < 0 || $page > 9999999999))) {
+            throw new DeliveryException(false);
+        }
+        $suffix = $page !== null ? '/'.$version.'/pages/'.$page : ($version === null ? '' : '?known_version='.$version);
+        $transport = $this->transport;
+        if ($transport instanceof TimeoutAwareTransport) {
+            $transport = $transport->withTimeouts($connectMs, $totalMs);
+        }
+        if ($transport instanceof ResponseLimitAwareTransport) {
+            $transport = $transport->withResponseLimit(1048576);
+        }
+        try {
+            $response = $transport->send('GET', rtrim($this->configuration->apiUrl, '/').'/address-lists'.$suffix,
+                ['Accept' => 'application/json', 'Authorization' => 'Bearer '.$this->configuration->privateKey], null);
+        } catch (DeliveryException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            throw new DeliveryException(true, previous: $e);
+        }
+        if ($response->status !== 200) {
+            throw new DeliveryException(in_array($response->status, [408, 425, 429], true) || ($response->status >= 500 && $response->status < 600), $response->status);
+        }
+        AddressListFormat::require(strlen($response->body) <= 1048576);
+        $data = json_decode($response->body, false, 32, JSON_THROW_ON_ERROR);
+        AddressListFormat::require($data instanceof \stdClass);
+
+        return $data;
+    }
+
+    public function addressTimeoutAware(): bool
+    {
+        return $this->transport instanceof TimeoutAwareTransport;
     }
 
     public function loggedIn(string $sessionToken): void

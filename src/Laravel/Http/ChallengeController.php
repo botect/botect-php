@@ -20,7 +20,9 @@ final class ChallengeController
     public function __invoke(Request $request): Response
     {
         try {
-            if (! config('botect.enforcement.farm_signatures.enabled') || ! config('botect.server_ingest_enabled')) {
+            $farm = config('botect.enforcement.farm_signatures.enabled') && config('botect.server_ingest_enabled');
+            $addresses = config('botect.enforcement.address_lists.enabled', false);
+            if (! $farm && ! $addresses) {
                 return self::privateResponse(response('', 404));
             }
             if (! $request->isJson() || strlen($request->getContent()) > 4096
@@ -36,7 +38,7 @@ final class ChallengeController
                 return self::privateResponse(response('Forbidden', 403));
             }
             $result = (new VerifyChallengeAction(new ChallengeTokens($botect->configuration)))->execute($body, $session, $ip, (string) $request->userAgent(), $request->getSchemeAndHttpHost());
-            if ($result === null) {
+            if ($result === null || ! ($result['source'] === 'address_list' ? $addresses : $farm)) {
                 return self::privateResponse(response('Forbidden', 403));
             }
             $response = self::privateResponse(response('', 204));

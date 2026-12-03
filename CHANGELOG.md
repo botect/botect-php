@@ -2,6 +2,20 @@
 
 Notable changes to `botect/botect-php` are documented here. This changelog covers the PHP package; see the [Botect platform changelog](https://docs.botect.ai/changelog) for API and platform updates.
 
+## Unreleased
+
+## v0.5.0 — 2026-12-02
+
+### Added
+
+- **Address lists (opt-in, off by default).** The SDK can refuse or challenge, at your own server, every visitor whose address Botect has already listed for your project: block addresses, challenge addresses and farm ranges. Turn it on with `enforcement.address_lists.enabled`; `enforcement.address_lists.block_action` is `block` (default) or `challenge`. The check runs on every request that passes through `botect.enforce`, before Get verdict and farm signatures, and makes no call to Botect.
+- Signed-in visitors, visitors whose sign-in state is unknown, trusted addresses, published crawler addresses, and guessed or non-public visitor addresses are never stopped. Missing, expired or unreachable lists allow the request.
+- A request stopped by an address list is not reported to Botect: it creates no visitor and uses no credit. It is logged locally as `block_issued`, `challenge_issued` or `challenge_refused` with `source=address_list`.
+- `matchAddressList()`, `refreshAddressLists()`, `dispatchAddressListRefresh()`, and the Laravel `botect:refresh-address-lists {--dispatch}` warm-up command.
+- Works with the file store and with Laravel's Redis and database caches.
+- Requires the Botect API release that serves `GET /v1/address-lists`.
+- Upgrade and restart queue and spool workers before enabling it: a worker on v0.4.0 cannot process the new `refresh_address_lists` job.
+
 ## v0.4.0 — 2026-11-29
 
 ### Changed

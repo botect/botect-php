@@ -58,6 +58,9 @@ final readonly class TrackPage
         }
 
         $response = $next($request);
+        if ($request->attributes->get('botect.address_list_denied')) {
+            return $response;
+        }
         if ($page === null || $botect === null) {
             return $response;
         }

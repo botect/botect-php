@@ -32,6 +32,16 @@ final readonly class EnforceVerdict
         if (config('botect.enforcement.enabled')) {
             try {
                 $botect = $this->container->make(Botect::class);
+                if ($botect->configuration->addressListsEnabled) {
+                    try {
+                        $response = $this->addressResponse($request, $botect);
+                        if ($response !== null) {
+                            return $response;
+                        }
+                    } catch (Throwable) {
+                        // Uncertain address evidence leaves independent enforcement available.
+                    }
+                }
                 $cookie = $this->container->make(VisitorSessionCookie::class)->read($request);
                 $session = $request->attributes->get('botect.session_token') ?? $botect->sessionToken((string) $cookie);
                 $page = $request->attributes->get('botect.page');
@@ -68,6 +78,50 @@ final readonly class EnforceVerdict
         }
 
         return $response ?? $next($request);
+    }
+
+    private function addressResponse(Request $request, Botect $botect): ?Response
+    {
+        if ($request->is(ltrim($botect->configuration->ingestPath, '/'), ltrim($botect->configuration->challengePath, '/'))
+            || LoggedInState::of($this->container, $request) !== false) {
+            return null;
+        }
+        $ip = $this->clientIp($request);
+        $decision = $botect->matchAddressList($ip, false);
+        if ($decision->action === 'allow' || $ip === null) {
+            return null;
+        }
+        $response = null;
+        $event = 'block_issued';
+        if ($decision->action === 'challenge') {
+            $reader = $this->container->make(VisitorSessionCookie::class);
+            $cookie = $reader->read($request);
+            $session = $cookie === null ? null : $botect->sessionToken($cookie);
+            $tokens = new ChallengeTokens($botect->configuration);
+            if ($session !== null && $reader->read($request, 'botect_challenge_pass', fn (string $value): bool => $tokens->hasClearance($value, $session, $ip, (string) $request->userAgent(), $request->getSchemeAndHttpHost())) !== null) {
+                return null;
+            }
+            $event = 'challenge_refused';
+            if ($request->isMethod('GET') && $this->htmlNavigation($request)
+                && strtolower($request->header('Sec-Fetch-Mode', 'navigate')) === 'navigate'
+                && in_array(strtolower($request->header('Sec-Fetch-Dest', 'document')), ['document', 'iframe', 'frame'], true)
+                && ! preg_match('/\b(?:prefetch|prerender)\b/i', $request->header('Sec-Purpose', '').' '.$request->header('Purpose', ''))) {
+                try {
+                    $page = $botect->page($cookie, false);
+                    $response = ChallengeController::page($request, $botect, $page, $ip, 'address_list');
+                    $response->headers->setCookie(cookie(config('botect.cookie_name'), $botect->sessionCookie($page), config('botect.cookie_minutes'), '/', null, $request->isSecure(), true, false, 'lax'));
+                    $event = 'challenge_issued';
+                } catch (Throwable) {
+                    $response = null;
+                }
+            }
+        }
+        $response ??= ChallengeController::privateResponse(response($request->isMethod('HEAD') ? '' : 'Forbidden', 403, ['Content-Type' => 'text/plain; charset=UTF-8']));
+        $request->attributes->set('botect.address_list_denied', true);
+        $request->attributes->set('botect.denied', true);
+        $botect->logChallenge($event, 'address_list', $ip, $decision->reason);
+
+        return $response;
     }
 
     private function htmlNavigation(Request $request): bool
