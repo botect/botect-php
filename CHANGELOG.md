@@ -4,6 +4,10 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+### Added
+
+- `enforcement.farm_signatures.enforce` (default `true`). Set it to `false` to keep the farm signature list loaded while the `botect.enforce` middleware stops no one on it. Use it to turn on address lists, or Get verdict, on a site that is still only counting farm signature matches with `Botect::matchFarmSignature()`. Nothing changes unless you set it.
+
 ## v0.5.0 — 2026-12-02
 
 ### Added

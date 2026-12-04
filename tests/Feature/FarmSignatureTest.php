@@ -335,3 +335,26 @@ test('farm signatures are matched without Get verdict when it is switched off', 
     // The flagged signature is still stopped either way.
     expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(403);
 })->with([true, false]);
+
+test('with enforce off the middleware stops no one on a signature while the list still answers', function (): void {
+    config(['botect.enforcement.farm_signatures.enforce' => false]);
+    $botect = $this->app->make(Botect::class);
+
+    expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(200)
+        ->and($this->logger->records)->toBe([])
+        ->and($botect->matchFarmSignature('GET', array_keys($this->request->headers->all()), new ClientIp('8.8.8.8', ClientIp::SOURCE_REQUEST), false, 'Browser', true, false)->action)->toBe('challenge');
+
+    config(['botect.enforcement.farm_signatures.enforce' => true]);
+    expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(403);
+});
+
+test('with enforce off ordinary traffic still asks for a missing list to be fetched', function (): void {
+    config(['botect.enforcement.farm_signatures.enforce' => false]);
+    $configuration = $this->app->make(Configuration::class);
+    $this->app->make(FarmSignatureStore::class)->update(static function (array &$state) use ($configuration): void {
+        unset($state['scopes'][$configuration->enforcementScope()]);
+    });
+
+    expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(200)
+        ->and($this->dispatcher->forOperation(Operation::RefreshFarmSignatures))->toHaveCount(1);
+});

@@ -79,6 +79,9 @@ return [
         // locally and matched on a visitor's first request without calling Botect.
         'farm_signatures' => [
             'enabled' => false,
+            // Enforce: set to false to keep the list loaded (for your own counting with
+            // Botect::matchFarmSignature()) while the enforcement middleware stops no one on it.
+            'enforce' => true,
             'action' => 'challenge',
             'path' => '/_botect/challenge',
             'clearance_seconds' => 1800,

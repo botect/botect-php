@@ -488,12 +488,19 @@ and refreshes it in the background. A site that enforces verdicts somewhere else
 an edge list, can set `botect.enforcement.get_verdict` to `false`: farm signatures are then
 matched on their own, with no verdict read and no verdict refresh per visitor.
 
+To use `botect.enforce` for something else, such as address lists, while only counting what
+farm signatures would stop, set `botect.enforcement.farm_signatures.enforce` to `false`
+(default `true`). The list is still fetched and kept current and `Botect::matchFarmSignature()`
+still answers, but the middleware never challenges or blocks on a signature. Address lists and
+Get verdict are unaffected.
+
 ```php
 'enforcement' => [
     'enabled' => true,
     'handler' => \Botect\Laravel\DefaultVerdictHandler::class,
     'farm_signatures' => [
         'enabled' => true,                 // default false
+        'enforce' => true,                 // false: keep the list, stop no one on it
         'action' => 'challenge',           // challenge or block; invalid values fail at boot
         'path' => '/_botect/challenge',
         'clearance_seconds' => 1800,       // 60–3600 seconds
