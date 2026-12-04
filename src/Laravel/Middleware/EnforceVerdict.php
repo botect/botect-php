@@ -67,7 +67,9 @@ final readonly class EnforceVerdict
                     $excluded = $excluded || preg_match('/\b(?:prefetch|prerender)\b/i', $request->header('Sec-Purpose', '').' '.$request->header('Purpose', '')) === 1;
                     $html = $this->htmlNavigation($request);
                     $decision = $botect->matchFarmSignature($request->method(), array_keys($request->headers->all()), $this->clientIp($request), $loggedIn, (string) $request->userAgent(), $html, $excluded);
-                    if ($decision->action !== 'allow') {
+                    // With `enforce` off the match above still runs, because it is what keeps the list refreshed,
+                    // but its answer is not acted on: this middleware stops no one on a signature.
+                    if ($decision->action !== 'allow' && config('botect.enforcement.farm_signatures.enforce', true)) {
                         $request->attributes->set('botect.farm_signature', $decision->signature);
                         $response = $this->deny($request, $botect, new Verdict(action: $decision->action, reason: (string) $decision->reason), 'crowd', $loggedIn, $started);
                     }
