@@ -4,6 +4,10 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+### Added
+
+- `BOTECT_FARM_SIGNATURES_ENFORCE` and `BOTECT_FARM_SIGNATURES_ACTION` environment variables for `enforcement.farm_signatures.enforce` and `enforcement.farm_signatures.action`, so a site can start or stop acting on farm signatures, or switch between `challenge` and `block`, without editing its configuration. The defaults are unchanged (`true` and `challenge`). `true`, `(true)`, `1`, `on` and `yes` switch enforcement on and any other value switches it off. The action ignores case and surrounding spaces; any other value, including an empty one, fails at boot as before. Sites that published `config/botect.php` before this release keep their own copy: add the two `env()` calls to it to use the variables.
+
 ## v0.5.1 — 2026-12-04
 
 ### Added

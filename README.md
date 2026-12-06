@@ -494,14 +494,24 @@ farm signatures would stop, set `botect.enforcement.farm_signatures.enforce` to 
 still answers, but the middleware never challenges or blocks on a signature. Address lists and
 Get verdict are unaffected.
 
+Both settings can come from the environment. `BOTECT_FARM_SIGNATURES_ENFORCE` defaults to `true`;
+`true`, `(true)`, `1`, `on` and `yes` switch it on, and any other value, including `no`, `off` and an
+empty value, switches it off. `BOTECT_FARM_SIGNATURES_ACTION` is `challenge` (default) or `block`, ignoring
+case and surrounding spaces; any other value, including an empty one, fails at boot. With a cached
+configuration, run `php artisan config:cache` again after changing either one. A `config/botect.php`
+published before these variables existed sets both values directly and ignores the variables: copy
+the two `env()` lines from the example below into it.
+
 ```php
 'enforcement' => [
     'enabled' => true,
     'handler' => \Botect\Laravel\DefaultVerdictHandler::class,
     'farm_signatures' => [
         'enabled' => true,                 // default false
-        'enforce' => true,                 // false: keep the list, stop no one on it
-        'action' => 'challenge',           // challenge or block; invalid values fail at boot
+        // false: keep the list, stop no one on it
+        'enforce' => filter_var(env('BOTECT_FARM_SIGNATURES_ENFORCE', true), FILTER_VALIDATE_BOOLEAN),
+        // challenge or block; invalid values fail at boot
+        'action' => strtolower(trim((string) env('BOTECT_FARM_SIGNATURES_ACTION', 'challenge'))),
         'path' => '/_botect/challenge',
         'clearance_seconds' => 1800,       // 60–3600 seconds
         'renderer' => \Botect\Support\ChallengePage::class,

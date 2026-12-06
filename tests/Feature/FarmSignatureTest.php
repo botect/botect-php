@@ -358,3 +358,67 @@ test('with enforce off ordinary traffic still asks for a missing list to be fetc
     expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(200)
         ->and($this->dispatcher->forOperation(Operation::RefreshFarmSignatures))->toHaveCount(1);
 });
+
+/**
+ * Evaluates the package's config file with only the given farm-signature variables set (anything already in the
+ * environment is cleared first), then puts the environment back exactly as it was.
+ *
+ * @param  array<string, string>  $environment
+ * @return array<string, mixed>
+ */
+function botectConfigWithEnvironment(array $environment): array
+{
+    $saved = [];
+    foreach (['BOTECT_FARM_SIGNATURES_ENFORCE', 'BOTECT_FARM_SIGNATURES_ACTION'] as $name) {
+        $saved[$name] = [$_SERVER[$name] ?? null, $_ENV[$name] ?? null, getenv($name)];
+        unset($_SERVER[$name], $_ENV[$name]);
+        putenv($name);
+    }
+    foreach ($environment as $name => $value) {
+        $_SERVER[$name] = $_ENV[$name] = $value;
+        putenv($name.'='.$value);
+    }
+    try {
+        return require dirname(__DIR__, 2).'/config/botect.php';
+    } finally {
+        foreach ($saved as $name => [$server, $env, $process]) {
+            unset($_SERVER[$name], $_ENV[$name]);
+            putenv($name);
+            if ($server !== null) {
+                $_SERVER[$name] = $server;
+            }
+            if ($env !== null) {
+                $_ENV[$name] = $env;
+            }
+            if ($process !== false) {
+                putenv($name.'='.$process);
+            }
+        }
+    }
+}
+
+test('farm signature enforce and action can come from the environment', function (array $environment, bool $enforce, string $action): void {
+    $farmSignatures = botectConfigWithEnvironment($environment)['enforcement']['farm_signatures'];
+
+    expect($farmSignatures['enforce'])->toBe($enforce)
+        ->and($farmSignatures['action'])->toBe($action);
+})->with([
+    'unset keeps the defaults' => [[], true, 'challenge'],
+    'false' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'false'], false, 'challenge'],
+    'no' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'no'], false, 'challenge'],
+    'off' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'off'], false, 'challenge'],
+    '0' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => '0'], false, 'challenge'],
+    'an unrecognised enforce value' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'maybe'], false, 'challenge'],
+    'yes with spaces' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => ' yes '], true, 'challenge'],
+    'on' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'on'], true, 'challenge'],
+    "Laravel's (true)" => [['BOTECT_FARM_SIGNATURES_ENFORCE' => '(true)'], true, 'challenge'],
+    'block' => [['BOTECT_FARM_SIGNATURES_ACTION' => 'block'], true, 'block'],
+    'case and surrounding spaces are ignored' => [['BOTECT_FARM_SIGNATURES_ACTION' => ' Block '], true, 'block'],
+]);
+
+test('an action from the environment that is not challenge or block fails at boot', function (string $value): void {
+    $action = botectConfigWithEnvironment(['BOTECT_FARM_SIGNATURES_ACTION' => $value])['enforcement']['farm_signatures']['action'];
+    config(['botect.enforcement.farm_signatures.action' => $action]);
+
+    expect(fn () => (new BotectServiceProvider($this->app))->boot($this->app->make(Router::class)))->toThrow(InvalidArgumentException::class);
+})->with(['empty' => [''], '0' => ['0'], 'false' => ['false'], '(null)' => ['(null)'], 'the word empty' => ['empty'], 'a typo' => ['blok']]);

@@ -81,8 +81,10 @@ return [
             'enabled' => false,
             // Enforce: set to false to keep the list loaded (for your own counting with
             // Botect::matchFarmSignature()) while the enforcement middleware stops no one on it.
-            'enforce' => true,
-            'action' => 'challenge',
+            // From the environment, true, (true), 1, on and yes switch it on; any other value switches it off.
+            'enforce' => filter_var(env('BOTECT_FARM_SIGNATURES_ENFORCE', true), FILTER_VALIDATE_BOOLEAN),
+            // challenge or block, ignoring case and surrounding spaces; any other value fails at boot.
+            'action' => strtolower(trim((string) env('BOTECT_FARM_SIGNATURES_ACTION', 'challenge'))),
             'path' => '/_botect/challenge',
             'clearance_seconds' => 1800,
             'renderer' => ChallengePage::class,
