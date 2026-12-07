@@ -4,6 +4,8 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+## v0.6.0 — 2026-12-06
+
 ### Changed
 
 - **Breaking: farm signatures are controlled by a switch and an action.** `enforcement.farm_signatures.enabled` turns the feature on, and `enforcement.farm_signatures.action` says what happens to a matching page load: `observe`, `challenge` or `block`. `observe` is new, and it is now the default (it was `challenge`): the list is fetched and kept current and `Botect::matchFarmSignature()` answers a match with the action `observe`, but the `botect.enforce` middleware stops no one. It replaces `enforcement.farm_signatures.enforce` from v0.5.1, which is removed. In plain PHP, `Configuration::$farmSignatureAction` accepts `observe` and defaults to it.
