@@ -49,7 +49,7 @@ final class BotectServiceProvider extends ServiceProvider
             privateKey: $app['config']->get('botect.private_key'),
             apiUrl: $app['config']->get('botect.api_url'),
             collectorUrl: $app['config']->get('botect.collector_url'),
-            serverIngestEnabled: (bool) $app['config']->get('botect.server_ingest_enabled'),
+            serverIngestEnabled: ServerIngest::enabled(),
             ingestPath: $app['config']->get('botect.ingest_path'),
             connectTimeoutMs: (int) $app['config']->get('botect.connect_timeout_ms'),
             timeoutMs: (int) $app['config']->get('botect.timeout_ms'),
@@ -58,8 +58,13 @@ final class BotectServiceProvider extends ServiceProvider
             maxBodyBytes: (int) $app['config']->get('botect.max_body_bytes'),
             deliveryConnectTimeoutMs: (int) $app['config']->get('botect.delivery_connect_timeout_ms', 1000),
             deliveryTimeoutMs: (int) $app['config']->get('botect.delivery_timeout_ms', 5000),
-            farmSignaturesEnabled: (bool) $app['config']->get('botect.enforcement.farm_signatures.enabled', false),
-            farmSignatureAction: $app['config']->get('botect.enforcement.farm_signatures.action', 'challenge'),
+            // Farm signatures need server ingest: with it switched off they are off everywhere, list refreshes included.
+            farmSignaturesEnabled: (bool) $app['config']->get('botect.enforcement.farm_signatures.enabled', false) && ServerIngest::enabled(),
+            // `enforce` was removed in favour of the action `observe`. A config published for v0.5.1 may still carry
+            // `enforce => false`; it is honoured as `observe`, so an upgrade never starts stopping visitors by itself.
+            farmSignatureAction: $app['config']->get('botect.enforcement.farm_signatures.enforce', true)
+                ? $app['config']->get('botect.enforcement.farm_signatures.action', 'observe')
+                : 'observe',
             challengePath: $app['config']->get('botect.enforcement.farm_signatures.path', '/_botect/challenge'),
             addressListsEnabled: (bool) $app['config']->get('botect.enforcement.address_lists.enabled', false),
             addressListBlockAction: $app['config']->get('botect.enforcement.address_lists.block_action', 'block'),
@@ -109,7 +114,7 @@ final class BotectServiceProvider extends ServiceProvider
         $this->publishes([__DIR__.'/../../config/botect.php' => config_path('botect.php')], 'botect-config');
         $router->aliasMiddleware('botect.track', TrackPage::class);
         $router->aliasMiddleware('botect.enforce', EnforceVerdict::class);
-        if (config('botect.tracking.enabled') && config('botect.server_ingest_enabled')) {
+        if (config('botect.tracking.enabled') && ServerIngest::enabled()) {
             // Published configurations from before `scope` existed replace the
             // whole `tracking` array, so an absent key means the old behaviour.
             match (config('botect.tracking.scope', 'web')) {
@@ -118,12 +123,12 @@ final class BotectServiceProvider extends ServiceProvider
                 default => throw new InvalidArgumentException('Unknown Botect tracking scope.'),
             };
         }
-        if (! $this->app->routesAreCached() && config('botect.server_ingest_enabled') && config('botect.site_key')) {
+        if (! $this->app->routesAreCached() && ServerIngest::enabled() && config('botect.site_key')) {
             $path = $this->app->make(Configuration::class)->ingestPath;
             $router->post($path, IngestController::class)->name('botect.ingest');
         }
         // Resolve configuration at boot so invalid local actions cannot be swallowed by middleware.
-        if (! in_array(config('botect.enforcement.farm_signatures.action', 'challenge'), ['challenge', 'block'], true)) {
+        if (! in_array(config('botect.enforcement.farm_signatures.action', 'observe'), ['observe', 'challenge', 'block'], true)) {
             throw new InvalidArgumentException('Invalid farm signature action.');
         }
         if (! in_array(config('botect.enforcement.address_lists.block_action', 'block'), ['block', 'challenge'], true)) {
@@ -136,15 +141,15 @@ final class BotectServiceProvider extends ServiceProvider
         if (config('botect.enforcement.farm_signatures.enabled') || $addressEnabled) {
             EncryptCookies::except(['botect_challenge_pass']);
         }
-        if (! $this->app->routesAreCached() && ($addressEnabled || (config('botect.enforcement.farm_signatures.enabled') && config('botect.server_ingest_enabled') && config('botect.site_key')))) {
+        if (! $this->app->routesAreCached() && ($addressEnabled || (config('botect.enforcement.farm_signatures.enabled') && ServerIngest::enabled() && config('botect.site_key')))) {
             $router->post($this->app->make(Configuration::class)->challengePath, ChallengeController::class)->name('botect.challenge');
         }
-        if (config('botect.server_ingest_enabled') || $addressEnabled) {
+        if (ServerIngest::enabled() || $addressEnabled) {
             // A bad client_ip value fails here, at boot, rather than turning
             // every tracked page and ingest request into a swallowed error.
             $this->app->make(ClientIpResolver::class);
         }
-        if ((config('botect.server_ingest_enabled') && config('botect.tracking.enabled')) || config('botect.enforcement.enabled')) {
+        if ((ServerIngest::enabled() && config('botect.tracking.enabled')) || config('botect.enforcement.enabled')) {
             LoggedInResolverFactory::resolve($this->app);
         }
         Blade::directive('botect', static function (string $expression): string {

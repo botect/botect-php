@@ -4,9 +4,21 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
-### Added
+### Changed
 
-- `BOTECT_FARM_SIGNATURES_ENFORCE` and `BOTECT_FARM_SIGNATURES_ACTION` environment variables for `enforcement.farm_signatures.enforce` and `enforcement.farm_signatures.action`, so a site can start or stop acting on farm signatures, or switch between `challenge` and `block`, without editing its configuration. The defaults are unchanged (`true` and `challenge`). `true`, `(true)`, `1`, `on` and `yes` switch enforcement on and any other value switches it off. The action ignores case and surrounding spaces; any other value, including an empty one, fails at boot as before. Sites that published `config/botect.php` before this release keep their own copy: add the two `env()` calls to it to use the variables.
+- **Breaking: farm signatures are controlled by a switch and an action.** `enforcement.farm_signatures.enabled` turns the feature on, and `enforcement.farm_signatures.action` says what happens to a matching page load: `observe`, `challenge` or `block`. `observe` is new, and it is now the default (it was `challenge`): the list is fetched and kept current and `Botect::matchFarmSignature()` answers a match with the action `observe`, but the `botect.enforce` middleware stops no one. It replaces `enforcement.farm_signatures.enforce` from v0.5.1, which is removed. In plain PHP, `Configuration::$farmSignatureAction` accepts `observe` and defaults to it.
+- Both settings can come from the environment: `BOTECT_FARM_SIGNATURES_ENABLED` (default `false`; `true`, `(true)`, `1`, `on` and `yes` turn it on, any other value off) and `BOTECT_FARM_SIGNATURES_ACTION` (default `observe`; case and surrounding spaces are ignored, and any other value, including an empty one, fails at boot as before).
+- **Server ingest turns itself on in Laravel.** With `BOTECT_SERVER_INGEST_ENABLED` unset, server ingest is on whenever `tracking.enabled` or `enforcement.farm_signatures.enabled` is on, so neither feature needs a second switch. The variable stays as an override: `false` switches off server ingest and both features that need it, and `true` works as before. `true`, `(true)`, `1`, `on` and `yes` turn it on; any other non-empty value, including `null`, turns it off (`no` and `off` used to turn it on). An empty value, which is also what Laravel reads from `empty`, leaves it automatic. Plain PHP is unchanged: `Configuration::$serverIngestEnabled` is still an explicit `true` or `false`.
+
+- With server ingest off, farm signatures are now off everywhere in Laravel: besides not being matched, their list is no longer fetched by the scheduled command, by `Botect::refreshFarmSignatures()` or by a refresh that was already queued.
+
+### Upgrading
+
+- **Check this before you deploy:** if your `config/botect.php` has `tracking.enabled => true` but no `server_ingest_enabled` line (a trimmed or partial file), tracking was dormant and will start with this release, because the missing line now means automatic. Set `BOTECT_SERVER_INGEST_ENABLED=false` first to keep it off. A complete published file has the old line, which still reads as off when the variable is unset, and is not affected.
+- A `config/botect.php` published before this release keeps its own values and ignores the new variables. To use them, replace its `server_ingest_enabled`, `farm_signatures.enabled` and `farm_signatures.action` lines with the ones from the packaged file, and remove `farm_signatures.enforce`.
+- If you act on farm signatures and your configuration has no `action` line, add `'action' => 'challenge'` (or set `BOTECT_FARM_SIGNATURES_ACTION=challenge`): without it the SDK now observes instead of challenging.
+- `'enforce' => false` in a published configuration is still honoured, as `observe`, so upgrading never starts stopping visitors by itself. Replace it with the action when you next edit the file.
+- Code that reads `Botect::matchFarmSignature()` can now receive the action `observe` for a match, besides `challenge` and `block`. Stop the visitor only on `challenge` and `block`: the plain PHP example in the README used to test `$decision->action !== 'allow'`, which would refuse an observed match, so update that line if you copied it.
 
 ## v0.5.1 — 2026-12-04
 

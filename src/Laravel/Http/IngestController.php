@@ -7,6 +7,7 @@ namespace Botect\Laravel\Http;
 use Botect\Botect;
 use Botect\Exceptions\SessionMismatchException;
 use Botect\Laravel\ClientIp\ClientIpResolverFactory;
+use Botect\Laravel\ServerIngest;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Http\JsonResponse;
@@ -22,7 +23,7 @@ final class IngestController
     {
         $relayedAt = new DateTimeImmutable('now', new DateTimeZone('UTC'));
         try {
-            if (! config('botect.server_ingest_enabled')) {
+            if (! ServerIngest::enabled()) {
                 return response()->json([], 404);
             }
             $origin = $request->header('Origin');

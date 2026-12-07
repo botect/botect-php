@@ -17,6 +17,7 @@ use Botect\Laravel\Http\ChallengeController;
 use Botect\Laravel\Jobs\DeliverJob;
 use Botect\Laravel\Middleware\EnforceVerdict;
 use Botect\Laravel\Middleware\TrackPage;
+use Botect\Laravel\ServerIngest;
 use Botect\Operation;
 use Botect\Support\ChallengeTokens;
 use Botect\Support\HeaderSignature;
@@ -49,7 +50,8 @@ function sdkLocalRun($app, Request $request, bool $tracking = false): HttpRespon
 }
 
 beforeEach(function (): void {
-    config(['botect.server_ingest_enabled' => true, 'botect.enforcement.enabled' => true, 'botect.enforcement.farm_signatures.enabled' => true]);
+    config(['botect.server_ingest_enabled' => true, 'botect.enforcement.enabled' => true, 'botect.enforcement.farm_signatures.enabled' => true,
+        'botect.enforcement.farm_signatures.action' => 'challenge']);
     $this->dispatcher = new FakeDispatcher;
     $this->transport = new FakeTransport;
     $this->logger = new FakeLogger;
@@ -336,20 +338,57 @@ test('farm signatures are matched without Get verdict when it is switched off', 
     expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(403);
 })->with([true, false]);
 
-test('with enforce off the middleware stops no one on a signature while the list still answers', function (): void {
-    config(['botect.enforcement.farm_signatures.enforce' => false]);
-    $botect = $this->app->make(Botect::class);
+/** Switches the farm-signature action after setup, the way a changed environment variable would on the next boot. */
+function sdkFarmSignatureAction($app, string $action): void
+{
+    config(['botect.enforcement.farm_signatures.action' => $action]);
+    $app->forgetInstance(Configuration::class);
+    $app->forgetInstance(Botect::class);
+}
 
-    expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(200)
+test('with the action observe the middleware stops no one on a signature while the list still answers', function (): void {
+    sdkFarmSignatureAction($this->app, 'observe');
+    $match = fn (): string => $this->app->make(Botect::class)->matchFarmSignature('GET', array_keys($this->request->headers->all()), new ClientIp('8.8.8.8', ClientIp::SOURCE_REQUEST), false, 'Browser', true, false)->action;
+
+    $response = sdkLocalRun($this->app, $this->request);
+    expect($response->getStatusCode())->toBe(200)
+        ->and($response->getContent())->toContain('application')
+        ->and($response->headers->getCookies())->toBe([])
         ->and($this->logger->records)->toBe([])
-        ->and($botect->matchFarmSignature('GET', array_keys($this->request->headers->all()), new ClientIp('8.8.8.8', ClientIp::SOURCE_REQUEST), false, 'Browser', true, false)->action)->toBe('challenge');
+        ->and($this->dispatcher->deliveries)->toBe([])
+        ->and($match())->toBe('observe');
 
-    config(['botect.enforcement.farm_signatures.enforce' => true]);
-    expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(403);
+    sdkFarmSignatureAction($this->app, 'challenge');
+    expect(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(403)->and($match())->toBe('challenge');
 });
 
-test('with enforce off ordinary traffic still asks for a missing list to be fetched', function (): void {
+test('observe is the action when none is configured', function (): void {
+    $settings = config('botect.enforcement.farm_signatures');
+    unset($settings['action']);
+    config(['botect.enforcement.farm_signatures' => $settings]);
+    $this->app->forgetInstance(Configuration::class);
+    $this->app->forgetInstance(Botect::class);
+
+    expect($this->app->make(Configuration::class)->farmSignatureAction)->toBe('observe')
+        ->and((new Configuration('pk_test'))->farmSignatureAction)->toBe('observe')
+        ->and(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(200);
+});
+
+test('enforce set to false in a config published for v0.5.1 is honoured as observe', function (string $action): void {
     config(['botect.enforcement.farm_signatures.enforce' => false]);
+    sdkFarmSignatureAction($this->app, $action);
+
+    expect($this->app->make(Configuration::class)->farmSignatureAction)->toBe('observe')
+        ->and(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(200);
+
+    config(['botect.enforcement.farm_signatures.enforce' => true]);
+    sdkFarmSignatureAction($this->app, $action);
+    expect($this->app->make(Configuration::class)->farmSignatureAction)->toBe($action)
+        ->and(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(403);
+})->with(['challenge', 'block']);
+
+test('with the action observe ordinary traffic still asks for a missing list to be fetched', function (): void {
+    sdkFarmSignatureAction($this->app, 'observe');
     $configuration = $this->app->make(Configuration::class);
     $this->app->make(FarmSignatureStore::class)->update(static function (array &$state) use ($configuration): void {
         unset($state['scopes'][$configuration->enforcementScope()]);
@@ -360,8 +399,8 @@ test('with enforce off ordinary traffic still asks for a missing list to be fetc
 });
 
 /**
- * Evaluates the package's config file with only the given farm-signature variables set (anything already in the
- * environment is cleared first), then puts the environment back exactly as it was.
+ * Evaluates the package's config file with only the given farm-signature and server-ingest variables set (anything
+ * already in the environment is cleared first), then puts the environment back exactly as it was.
  *
  * @param  array<string, string>  $environment
  * @return array<string, mixed>
@@ -369,7 +408,7 @@ test('with enforce off ordinary traffic still asks for a missing list to be fetc
 function botectConfigWithEnvironment(array $environment): array
 {
     $saved = [];
-    foreach (['BOTECT_FARM_SIGNATURES_ENFORCE', 'BOTECT_FARM_SIGNATURES_ACTION'] as $name) {
+    foreach (['BOTECT_FARM_SIGNATURES_ENABLED', 'BOTECT_FARM_SIGNATURES_ACTION', 'BOTECT_SERVER_INGEST_ENABLED'] as $name) {
         $saved[$name] = [$_SERVER[$name] ?? null, $_ENV[$name] ?? null, getenv($name)];
         unset($_SERVER[$name], $_ENV[$name]);
         putenv($name);
@@ -397,28 +436,104 @@ function botectConfigWithEnvironment(array $environment): array
     }
 }
 
-test('farm signature enforce and action can come from the environment', function (array $environment, bool $enforce, string $action): void {
+test('farm signatures and their action can come from the environment', function (array $environment, bool $enabled, string $action): void {
     $farmSignatures = botectConfigWithEnvironment($environment)['enforcement']['farm_signatures'];
 
-    expect($farmSignatures['enforce'])->toBe($enforce)
-        ->and($farmSignatures['action'])->toBe($action);
+    expect($farmSignatures['enabled'])->toBe($enabled)
+        ->and($farmSignatures['action'])->toBe($action)
+        ->and($farmSignatures)->not->toHaveKey('enforce');
 })->with([
-    'unset keeps the defaults' => [[], true, 'challenge'],
-    'false' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'false'], false, 'challenge'],
-    'no' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'no'], false, 'challenge'],
-    'off' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'off'], false, 'challenge'],
-    '0' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => '0'], false, 'challenge'],
-    'an unrecognised enforce value' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'maybe'], false, 'challenge'],
-    'yes with spaces' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => ' yes '], true, 'challenge'],
-    'on' => [['BOTECT_FARM_SIGNATURES_ENFORCE' => 'on'], true, 'challenge'],
-    "Laravel's (true)" => [['BOTECT_FARM_SIGNATURES_ENFORCE' => '(true)'], true, 'challenge'],
-    'block' => [['BOTECT_FARM_SIGNATURES_ACTION' => 'block'], true, 'block'],
-    'case and surrounding spaces are ignored' => [['BOTECT_FARM_SIGNATURES_ACTION' => ' Block '], true, 'block'],
+    'unset keeps the defaults' => [[], false, 'observe'],
+    'true' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'true'], true, 'observe'],
+    'yes with spaces' => [['BOTECT_FARM_SIGNATURES_ENABLED' => ' yes '], true, 'observe'],
+    'on' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'on'], true, 'observe'],
+    '1' => [['BOTECT_FARM_SIGNATURES_ENABLED' => '1'], true, 'observe'],
+    "Laravel's (true)" => [['BOTECT_FARM_SIGNATURES_ENABLED' => '(true)'], true, 'observe'],
+    'false' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'false'], false, 'observe'],
+    'no' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'no'], false, 'observe'],
+    'off' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'off'], false, 'observe'],
+    '0' => [['BOTECT_FARM_SIGNATURES_ENABLED' => '0'], false, 'observe'],
+    'empty' => [['BOTECT_FARM_SIGNATURES_ENABLED' => ''], false, 'observe'],
+    'an unrecognised value' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'maybe'], false, 'observe'],
+    'observe' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'true', 'BOTECT_FARM_SIGNATURES_ACTION' => 'observe'], true, 'observe'],
+    'challenge' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'true', 'BOTECT_FARM_SIGNATURES_ACTION' => 'challenge'], true, 'challenge'],
+    'block' => [['BOTECT_FARM_SIGNATURES_ENABLED' => 'true', 'BOTECT_FARM_SIGNATURES_ACTION' => 'block'], true, 'block'],
+    'case and surrounding spaces are ignored' => [['BOTECT_FARM_SIGNATURES_ACTION' => ' Block '], false, 'block'],
 ]);
 
-test('an action from the environment that is not challenge or block fails at boot', function (string $value): void {
+test('an action from the environment that is not observe, challenge or block fails at boot', function (string $value): void {
     $action = botectConfigWithEnvironment(['BOTECT_FARM_SIGNATURES_ACTION' => $value])['enforcement']['farm_signatures']['action'];
     config(['botect.enforcement.farm_signatures.action' => $action]);
 
     expect(fn () => (new BotectServiceProvider($this->app))->boot($this->app->make(Router::class)))->toThrow(InvalidArgumentException::class);
-})->with(['empty' => [''], '0' => ['0'], 'false' => ['false'], '(null)' => ['(null)'], 'the word empty' => ['empty'], 'a typo' => ['blok']]);
+})->with(['empty' => [''], '0' => ['0'], 'false' => ['false'], '(null)' => ['(null)'], 'the word empty' => ['empty'], 'a typo' => ['blok'], 'the old enforce' => ['enforce']]);
+
+test('server ingest from the environment is automatic unless it is set', function (array $environment, ?bool $expected): void {
+    expect(botectConfigWithEnvironment($environment)['server_ingest_enabled'])->toBe($expected);
+})->with([
+    'unset' => [[], null],
+    'empty' => [['BOTECT_SERVER_INGEST_ENABLED' => ''], null],
+    'true' => [['BOTECT_SERVER_INGEST_ENABLED' => 'true'], true],
+    'yes with spaces' => [['BOTECT_SERVER_INGEST_ENABLED' => ' yes '], true],
+    "Laravel's (true)" => [['BOTECT_SERVER_INGEST_ENABLED' => '(true)'], true],
+    'false' => [['BOTECT_SERVER_INGEST_ENABLED' => 'false'], false],
+    'off' => [['BOTECT_SERVER_INGEST_ENABLED' => 'off'], false],
+    '0' => [['BOTECT_SERVER_INGEST_ENABLED' => '0'], false],
+    'an unrecognised value' => [['BOTECT_SERVER_INGEST_ENABLED' => 'maybe'], false],
+    "Laravel's null" => [['BOTECT_SERVER_INGEST_ENABLED' => 'null'], false],
+    "Laravel's (null)" => [['BOTECT_SERVER_INGEST_ENABLED' => '(null)'], false],
+    "Laravel's empty" => [['BOTECT_SERVER_INGEST_ENABLED' => 'empty'], null],
+    "Laravel's (empty)" => [['BOTECT_SERVER_INGEST_ENABLED' => '(empty)'], null],
+]);
+
+test('server ingest follows the features that need it unless it is set', function (mixed $explicit, bool $tracking, bool $farmSignatures, bool $expected): void {
+    config(['botect.server_ingest_enabled' => $explicit, 'botect.tracking.enabled' => $tracking, 'botect.enforcement.farm_signatures.enabled' => $farmSignatures]);
+    $this->app->forgetInstance(Configuration::class);
+
+    expect(ServerIngest::enabled())->toBe($expected)
+        ->and($this->app->make(Configuration::class)->serverIngestEnabled)->toBe($expected);
+})->with([
+    'nothing on' => [null, false, false, false],
+    'tracking switches it on' => [null, true, false, true],
+    'farm signatures switch it on' => [null, false, true, true],
+    'both switch it on' => [null, true, true, true],
+    'set to false it stays off beside tracking' => [false, true, false, false],
+    'set to false it stays off beside farm signatures' => [false, false, true, false],
+    'set to true it is on by itself' => [true, false, false, true],
+]);
+
+test('farm signatures work from their own switch, with no server-ingest setting', function (): void {
+    config(['botect.server_ingest_enabled' => null]);
+    sdkFarmSignatureAction($this->app, 'block');
+
+    $response = sdkLocalRun($this->app, $this->request);
+    expect($response->getStatusCode())->toBe(403)->and($response->getContent())->toBe('Forbidden');
+});
+
+test('server ingest set to false switches farm signatures off, list refreshes included', function (): void {
+    // A refresh queued while farm signatures were still on, and run after the switch.
+    expect($this->app->make(Botect::class)->dispatchFarmSignatureRefresh())->toBeTrue();
+    $queued = $this->dispatcher->forOperation(Operation::RefreshFarmSignatures)[0];
+    $this->dispatcher->deliveries = [];
+
+    config(['botect.server_ingest_enabled' => false]);
+    sdkFarmSignatureAction($this->app, 'block');
+    $botect = $this->app->make(Botect::class);
+
+    expect($botect->configuration->farmSignaturesEnabled)->toBeFalse()
+        ->and(sdkLocalRun($this->app, $this->request)->getStatusCode())->toBe(200)
+        ->and($botect->refreshFarmSignatures())->toBeFalse()
+        ->and($botect->dispatchFarmSignatureRefresh())->toBeFalse();
+    $botect->deliver($queued);
+    expect($this->transport->requests)->toBe([])->and($this->dispatcher->deliveries)->toBe([]);
+
+    // The same queued refresh does call Botect once server ingest is back.
+    config(['botect.server_ingest_enabled' => null]);
+    sdkFarmSignatureAction($this->app, 'block');
+    try {
+        $this->app->make(Botect::class)->deliver($queued);
+    } catch (Throwable) {
+        // The fake transport refuses the request; that it was sent is the point.
+    }
+    expect($this->transport->requests)->toHaveCount(1)->and($this->transport->requests[0]['url'])->toContain('/farm-signatures');
+});

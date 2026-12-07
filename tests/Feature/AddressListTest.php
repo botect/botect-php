@@ -76,7 +76,7 @@ test('address-only challenge refuses non-renderable requests without a ticket', 
     ['GET', ['HTTP_SEC_PURPOSE' => 'prerender'], 'challenge_address'], ['GET', ['HTTP_SEC_FETCH_MODE' => 'cors'], 'challenge_address'], ['GET', ['HTTP_SEC_FETCH_DEST' => 'image'], 'challenge_address']]);
 
 test('real web proof shares clearance between address and farm enforcement', function (bool $farmFirst) {
-    config(['botect.server_ingest_enabled' => true, 'botect.enforcement.farm_signatures.enabled' => true]);
+    config(['botect.server_ingest_enabled' => true, 'botect.enforcement.farm_signatures.enabled' => true, 'botect.enforcement.farm_signatures.action' => 'challenge']);
     $sdk = addressWarm($this);
     (new BotectServiceProvider($this->app))->boot($this->app->make(Router::class));
     Route::any('/protected', fn () => 'application')->middleware(['web', 'botect.enforce']);

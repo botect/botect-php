@@ -23,7 +23,7 @@ final readonly class Configuration
         public int $deliveryConnectTimeoutMs = 1000,
         public int $deliveryTimeoutMs = 5000,
         public bool $farmSignaturesEnabled = false,
-        public string $farmSignatureAction = 'challenge',
+        public string $farmSignatureAction = 'observe',
         public string $challengePath = '/_botect/challenge',
         public int $clearanceSeconds = 1800,
         public bool $addressListsEnabled = false,
@@ -32,7 +32,7 @@ final readonly class Configuration
         if (! in_array($addressListBlockAction, ['block', 'challenge'], true) || ($addressListsEnabled && $privateKey === null)) {
             throw new InvalidArgumentException('Invalid address-list block action or missing private key.');
         }
-        if (! in_array($farmSignatureAction, ['challenge', 'block'], true) || $clearanceSeconds < 60 || $clearanceSeconds > 3600
+        if (! in_array($farmSignatureAction, ['observe', 'challenge', 'block'], true) || $clearanceSeconds < 60 || $clearanceSeconds > 3600
             || ! preg_match('~^/(?!/)[a-zA-Z0-9/_-]+$~D', $challengePath) || $challengePath === $ingestPath) {
             throw new InvalidArgumentException('Invalid farm signature action, challenge path or clearance lifetime.');
         }

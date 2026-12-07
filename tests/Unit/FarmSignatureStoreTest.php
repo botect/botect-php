@@ -23,7 +23,7 @@ use Symfony\Component\Process\Process;
 require_once __DIR__.'/../ChallengeFixtures.php';
 
 beforeEach(function (): void {
-    $this->configuration = new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, farmSignaturesEnabled: true);
+    $this->configuration = new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, farmSignaturesEnabled: true, farmSignatureAction: 'challenge');
     $this->store = new MemoryFarmSignatureStore;
     $this->refresh = new RefreshFarmSignaturesAction($this->configuration, $this->store);
     $this->transport = new FakeTransport;
@@ -304,7 +304,7 @@ test('two concurrent file readers enforce the same snapshot without taking its m
     sdkSeedEnforcement($store, $this->configuration, sdkFarmSignatureListData());
     $script = <<<'PHP_SCRIPT'
 require $argv[1];
-$config = new \Botect\Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, farmSignaturesEnabled: true);
+$config = new \Botect\Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, farmSignaturesEnabled: true, farmSignatureAction: 'challenge');
 $sdk = new \Botect\Botect($config, new \Botect\Testing\FakeDispatcher, new \Botect\Testing\ArrayVerdictCache, new \Botect\Tests\FakeTransport, new \Botect\Storage\FileFarmSignatureStore($argv[2]));
 for ($i = 0; $i < 100; $i++) {
     $decision = $sdk->matchFarmSignature('GET', ['host', 'accept', 'user-agent'], new \Botect\ClientIp('9.9.9.9', 'request'), false, 'Browser', true);

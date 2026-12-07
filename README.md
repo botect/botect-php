@@ -329,13 +329,7 @@ Server tracking records page observations and routes browser events through an e
 
 **Tracked pages must not be cached.** Every tracked response carries a page token and a session cookie minted for one visitor, and is sent with `Cache-Control: private, no-store`. A CDN or full-page cache that stores a tracked response anyway serves that visitor's token to everyone who receives the cached copy: their browser events are attributed to the first visitor's session, and once the token expires (15 minutes) they are rejected. The ingest endpoint catches the second case when it can: a batch whose page token was minted for a different visitor than the one sending it is rejected with HTTP 409 instead of being attributed, and one warning per page token is logged with the page id and path, so a cached tracked page shows up in your log rather than as another visitor's session. The check uses the visitor's own `botect_server_session` cookie, which the current collector sends to same-origin endpoints; browsers still holding an older cached collector send none and are accepted on the token alone. Exclude cached pages with `tracking.except`, or track only specific routes with `tracking.scope` (below).
 
-For Laravel, set:
-
-```dotenv
-BOTECT_SERVER_INGEST_ENABLED=true
-```
-
-Then change the existing tracking settings in `config/botect.php`:
+For Laravel, change the existing tracking settings in `config/botect.php`. Turning tracking on turns server ingest on with it; there is no second switch to set:
 
 ```php
 'tracking' => [
@@ -345,6 +339,8 @@ Then change the existing tracking settings in `config/botect.php`:
     'except' => ['admin/*'],
 ],
 ```
+
+`BOTECT_SERVER_INGEST_ENABLED` is an override, not a requirement. Leave it unset (or empty) and server ingest is on whenever tracking or farm signatures are on. Set it to `false` to switch off server ingest and everything that needs it without editing the configuration: tracking stops, and farm signatures stop being matched and stop fetching their list. `true` keeps the ingest endpoint registered even with both features off. `true`, `(true)`, `1`, `on` and `yes` mean on; any other non-empty value, including `null`, means off.
 
 With `scope` set to `web`, the provider adds tracking to the `web` middleware group and registers `POST /_botect/events`. Eligible successful HTML GET responses receive a signed HttpOnly session cookie and a collector configured to use that local endpoint. Browser forwarding and page observations use the configured delivery mode.
 
@@ -469,17 +465,32 @@ The default handler returns HTTP 403 for `block` and HTTP 429 with `Retry-After:
 
 ## Farm signature matching (opt-in)
 
-The SDK can keep Botect's farm signature list locally and enforce matches without a
+The SDK can keep Botect's farm signature list locally and act on matches without a
 visitor-path request to Botect. This is separate from session scores. Enable it
 only after your Botect server supports `/farm-signatures` and the
-project's internal SDK switch is enabled. It requires server ingest and a private
-key. The default action is a JavaScript challenge; `block` is also available.
+project's internal SDK switch is enabled. It requires a private key.
 
-In Laravel, attach `botect.enforce` to the routes you protect and set all three
-switches: `botect.enforcement.enabled`, `botect.server_ingest_enabled`, and
-`botect.enforcement.farm_signatures.enabled`. Setting the child switch alone
-cannot bypass the parent enforcement switch. Tracking need not be enabled: a crowd
-denial reports the original GET itself and sets the signed session cookie. If the
+Two settings control it, a switch and an action, and both can come from the environment:
+
+| Setting | Environment variable | Values | Default |
+| --- | --- | --- | --- |
+| `enforcement.farm_signatures.enabled` | `BOTECT_FARM_SIGNATURES_ENABLED` | `true`, `false` | `false` |
+| `enforcement.farm_signatures.action` | `BOTECT_FARM_SIGNATURES_ACTION` | `observe`, `challenge`, `block` | `observe` |
+
+The action says what happens to a page load that matches the list:
+
+- `observe`: nothing. The list is fetched and kept current and `Botect::matchFarmSignature()` answers a match with the action `observe`, but the `botect.enforce` middleware stops no one. Use it to count what the list would stop before you act on it.
+- `challenge`: the visitor gets the JavaScript challenge page.
+- `block`: the visitor is refused with HTTP 403.
+
+For the switch, `true`, `(true)`, `1`, `on` and `yes` turn it on, and any other value, including `no`, `off` and an
+empty value, turns it off. The action ignores case and surrounding spaces; any other value, including an empty
+one, fails at boot. With a cached configuration, run `php artisan config:cache` again after changing either one.
+
+In Laravel, attach `botect.enforce` to the routes you protect and set `botect.enforcement.enabled`
+as well: the farm signature switch alone cannot bypass the parent enforcement switch. Server ingest
+turns on with farm signatures (see `BOTECT_SERVER_INGEST_ENABLED` under server tracking). Tracking need
+not be enabled: a crowd denial reports the original GET itself and sets the signed session cookie. If the
 local dispatcher refuses that report, the request is allowed. `TrackPage` reuses
 that Page and does not report it twice or inject the collector into a denial.
 
@@ -488,30 +499,25 @@ and refreshes it in the background. A site that enforces verdicts somewhere else
 an edge list, can set `botect.enforcement.get_verdict` to `false`: farm signatures are then
 matched on their own, with no verdict read and no verdict refresh per visitor.
 
-To use `botect.enforce` for something else, such as address lists, while only counting what
-farm signatures would stop, set `botect.enforcement.farm_signatures.enforce` to `false`
-(default `true`). The list is still fetched and kept current and `Botect::matchFarmSignature()`
-still answers, but the middleware never challenges or blocks on a signature. Address lists and
-Get verdict are unaffected.
+With the action `observe`, `botect.enforce` can still be used for something else, such as address
+lists or Get verdict: neither is affected by the farm signature action.
 
-Both settings can come from the environment. `BOTECT_FARM_SIGNATURES_ENFORCE` defaults to `true`;
-`true`, `(true)`, `1`, `on` and `yes` switch it on, and any other value, including `no`, `off` and an
-empty value, switches it off. `BOTECT_FARM_SIGNATURES_ACTION` is `challenge` (default) or `block`, ignoring
-case and surrounding spaces; any other value, including an empty one, fails at boot. With a cached
-configuration, run `php artisan config:cache` again after changing either one. A `config/botect.php`
-published before these variables existed sets both values directly and ignores the variables: copy
-the two `env()` lines from the example below into it.
+Upgrading from v0.5.1 or earlier: a `config/botect.php` published before these variables existed sets
+`enabled` and `action` directly and ignores the variables, so copy the two `env()` lines from the example
+below into it. `enforcement.farm_signatures.enforce` is gone: `'enforce' => false` in a published
+configuration is still honoured as `observe`, but replace it with the action. The default action was
+`challenge`; a configuration with no `action` line now observes instead of challenging. If you copied the
+plain PHP example below, change its `$decision->action !== 'allow'` test to the one shown there, or an
+observed match will be refused.
 
 ```php
 'enforcement' => [
     'enabled' => true,
     'handler' => \Botect\Laravel\DefaultVerdictHandler::class,
     'farm_signatures' => [
-        'enabled' => true,                 // default false
-        // false: keep the list, stop no one on it
-        'enforce' => filter_var(env('BOTECT_FARM_SIGNATURES_ENFORCE', true), FILTER_VALIDATE_BOOLEAN),
-        // challenge or block; invalid values fail at boot
-        'action' => strtolower(trim((string) env('BOTECT_FARM_SIGNATURES_ACTION', 'challenge'))),
+        'enabled' => filter_var(env('BOTECT_FARM_SIGNATURES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        // observe, challenge or block; invalid values fail at boot
+        'action' => strtolower(trim((string) env('BOTECT_FARM_SIGNATURES_ACTION', 'observe'))),
         'path' => '/_botect/challenge',
         'clearance_seconds' => 1800,       // 60–3600 seconds
         'renderer' => \Botect\Support\ChallengePage::class,
@@ -735,7 +741,9 @@ if ($decision->action === 'challenge' && ! $cleared) {
         $challengeContext = $tokens->issue($page, $ip, $ua, $origin, $uri, 'crowd');
     } catch (\Throwable) { $decision = new \Botect\FarmSignatureDecision; }
 }
-if ($decision->action !== 'allow' && ! $cleared) {
+// Stop the visitor only on challenge and block. With the action `observe` a match is yours to count
+// ($decision->signature); the visitor gets the page.
+if (in_array($decision->action, ['challenge', 'block'], true) && ! $cleared) {
     $page ??= $botect->page($sessionCookie, $loggedIn);
     if ($botect->recordPage($page, $method, (string) $path, $names,
         $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '', observedIp: $ip)) {
@@ -883,7 +891,9 @@ if (!in_array($path, [$config->ingestPath, $config->challengePath], true)) {
 | --- | --- | --- | --- |
 | API base URL | `apiUrl` | `botect.api_url` / `BOTECT_API_URL` | `https://api.botect.ai/v1` |
 | Collector URL | `collectorUrl` | `botect.collector_url` / `BOTECT_COLLECTOR_URL` | `https://cdn.botect.ai/v1/sdk.js` |
-| Server ingest | `serverIngestEnabled` | `botect.server_ingest_enabled` / `BOTECT_SERVER_INGEST_ENABLED` | `false` |
+| Server ingest | `serverIngestEnabled` | `botect.server_ingest_enabled` / `BOTECT_SERVER_INGEST_ENABLED` | Plain PHP: `false`. Laravel: unset, which means on whenever tracking or farm signatures are on |
+| Farm signatures | `farmSignaturesEnabled` | `botect.enforcement.farm_signatures.enabled` / `BOTECT_FARM_SIGNATURES_ENABLED` | `false` |
+| Farm signature action | `farmSignatureAction` | `botect.enforcement.farm_signatures.action` / `BOTECT_FARM_SIGNATURES_ACTION` | `observe` |
 | Local ingest path | `ingestPath` | `botect.ingest_path` / `BOTECT_INGEST_PATH` | `/_botect/events` |
 | Visitor address source | argument to `recordPage()` / `forwardEvents()` | `botect.client_ip` / `BOTECT_CLIENT_IP` | `auto` |
 | Lookup connection timeout | `connectTimeoutMs` | `botect.connect_timeout_ms` / `BOTECT_CONNECT_TIMEOUT_MS` | 200 ms |

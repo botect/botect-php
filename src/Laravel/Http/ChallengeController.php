@@ -9,6 +9,7 @@ use Botect\Botect;
 use Botect\ClientIp;
 use Botect\Contracts\ChallengeRenderer;
 use Botect\Laravel\ClientIp\ClientIpResolverFactory;
+use Botect\Laravel\ServerIngest;
 use Botect\Page;
 use Botect\Support\ChallengeTokens;
 use Illuminate\Http\Request;
@@ -20,7 +21,7 @@ final class ChallengeController
     public function __invoke(Request $request): Response
     {
         try {
-            $farm = config('botect.enforcement.farm_signatures.enabled') && config('botect.server_ingest_enabled');
+            $farm = config('botect.enforcement.farm_signatures.enabled') && ServerIngest::enabled();
             $addresses = config('botect.enforcement.address_lists.enabled', false);
             if (! $farm && ! $addresses) {
                 return self::privateResponse(response('', 404));

@@ -5,14 +5,21 @@ use Botect\Laravel\DefaultLoggedInResolver;
 use Botect\Laravel\DefaultVerdictHandler;
 use Botect\Support\ChallengePage;
 
+// Server ingest switches itself on when tracking or farm signatures need it, so BOTECT_SERVER_INGEST_ENABLED is only
+// an override. Unset or empty (Laravel's `empty` and `(empty)` included) leaves it automatic (null); true, (true), 1,
+// on and yes force it on; any other value, `null` and `(null)` included, forces it off, which also switches off
+// everything that needs it.
+$serverIngest = env('BOTECT_SERVER_INGEST_ENABLED', '');
+$serverIngest = $serverIngest === '' ? null : filter_var($serverIngest, FILTER_VALIDATE_BOOLEAN);
+
 return [
     'site_key' => env('BOTECT_SITE_KEY', ''),
     'private_key' => env('BOTECT_PRIVATE_KEY'),
     'api_url' => env('BOTECT_API_URL', 'https://api.botect.ai/v1'),
     'collector_url' => env('BOTECT_COLLECTOR_URL', 'https://cdn.botect.ai/v1/sdk.js'),
 
-    // Enable only after the server-ingest backend contracts are deployed.
-    'server_ingest_enabled' => (bool) env('BOTECT_SERVER_INGEST_ENABLED', false),
+    // null: on whenever `tracking.enabled` or `enforcement.farm_signatures.enabled` is on. See above.
+    'server_ingest_enabled' => $serverIngest,
     'ingest_path' => env('BOTECT_INGEST_PATH', '/_botect/events'),
     // Which address to report as the visitor's with page hits and forwarded
     // events. `auto` uses the request address when it is public and otherwise
@@ -78,13 +85,14 @@ return [
         // Farm signatures: header patterns Botect has flagged as bot farms for this project, kept
         // locally and matched on a visitor's first request without calling Botect.
         'farm_signatures' => [
-            'enabled' => false,
-            // Enforce: set to false to keep the list loaded (for your own counting with
-            // Botect::matchFarmSignature()) while the enforcement middleware stops no one on it.
-            // From the environment, true, (true), 1, on and yes switch it on; any other value switches it off.
-            'enforce' => filter_var(env('BOTECT_FARM_SIGNATURES_ENFORCE', true), FILTER_VALIDATE_BOOLEAN),
-            // challenge or block, ignoring case and surrounding spaces; any other value fails at boot.
-            'action' => strtolower(trim((string) env('BOTECT_FARM_SIGNATURES_ACTION', 'challenge'))),
+            // true, (true), 1, on and yes switch it on; any other value switches it off.
+            'enabled' => filter_var(env('BOTECT_FARM_SIGNATURES_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+            // What happens to a matching page load, ignoring case and surrounding spaces:
+            //   observe    nothing; the list stays loaded for your own counting with Botect::matchFarmSignature()
+            //   challenge  the visitor gets the JavaScript challenge page
+            //   block      the visitor is refused
+            // Any other value fails at boot.
+            'action' => strtolower(trim((string) env('BOTECT_FARM_SIGNATURES_ACTION', 'observe'))),
             'path' => '/_botect/challenge',
             'clearance_seconds' => 1800,
             'renderer' => ChallengePage::class,
