@@ -7,6 +7,7 @@ namespace Botect\Laravel\Middleware;
 use Botect\Botect;
 use Botect\Laravel\ClientIp\ClientIpResolverFactory;
 use Botect\Laravel\LoggedInState;
+use Botect\Laravel\ServerIngest;
 use Botect\Page;
 use Botect\Support\SessionToken;
 use Closure;
@@ -36,7 +37,7 @@ final readonly class TrackPage
             }
             if (
                 ! $excluded && ($reportOnly || (! $configuredExclusion && $request->isMethod('GET')))
-                && config('botect.tracking.enabled') && config('botect.server_ingest_enabled')
+                && config('botect.tracking.enabled') && ServerIngest::enabled()
             ) {
                 $botect = $this->container->make(Botect::class);
                 $loggedIn = LoggedInState::of($this->container, $request);
