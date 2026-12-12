@@ -18,9 +18,12 @@ final readonly class RecordPageAction
     public function __construct(private Configuration $configuration, private Dispatcher $dispatcher) {}
 
     /** Header names are best-effort PHP observation order, never original wire order.
+     * The user agent is sent as the visitor's browser sent it; Botect hashes it on
+     * arrival and stores only the hash and the device, OS and browser it names.
+     *
      * @param  list<string>  $headerNames
      */
-    public function execute(Page $page, string $method, string $path, array $headerNames = [], string $acceptLanguage = '', int $durationMs = 0, ClientIp|string|null $observedIp = null): bool
+    public function execute(Page $page, string $method, string $path, array $headerNames = [], string $acceptLanguage = '', int $durationMs = 0, ClientIp|string|null $observedIp = null, string $userAgent = ''): bool
     {
         if (! $this->configuration->serverIngestEnabled) {
             return false;
@@ -55,6 +58,10 @@ final readonly class RecordPageAction
             if ($page->loggedIn !== null) {
                 $payload['logged_in'] = $page->loggedIn;
             }
+            $userAgent = self::userAgent($userAgent);
+            if ($userAgent !== null) {
+                $payload['user_agent'] = $userAgent;
+            }
 
             // A plain string is the application's own answer: explicit, not inferred.
             $observed = $observedIp instanceof ClientIp ? $observedIp : ClientIp::fromString($observedIp, ClientIp::SOURCE_RESOLVER);
@@ -66,5 +73,24 @@ final readonly class RecordPageAction
         } catch (Throwable) {
             return false;
         }
+    }
+
+    /**
+     * Up to 1,024 bytes of a valid UTF-8 user agent, cut on a character
+     * boundary; null when there is none. A header that is not valid UTF-8 is
+     * left out rather than sent, because it would fail JSON encoding and lose
+     * the whole page record. Needs no mbstring, which the SDK does not require.
+     */
+    private static function userAgent(string $userAgent): ?string
+    {
+        if ($userAgent === '' || preg_match('//u', $userAgent) !== 1) {
+            return null;
+        }
+        $cut = substr($userAgent, 0, 1024);
+        while ($cut !== '' && preg_match('//u', $cut) !== 1) {
+            $cut = substr($cut, 0, -1);
+        }
+
+        return $cut === '' ? null : $cut;
     }
 }

@@ -198,7 +198,7 @@ test('report-only POST overrides exclusions and reports JSON without changing th
     $body = $original->getContent();
     Route::post('/song/example/lyrics', fn () => $original)->middleware('botect.track');
 
-    $response = $this->postJson('/song/example/lyrics', [], ['Accept-Language' => 'en-US,en;q=0.9']);
+    $response = $this->postJson('/song/example/lyrics', [], ['Accept-Language' => 'en-US,en;q=0.9', 'User-Agent' => 'Mozilla/5.0 (Macintosh)']);
 
     expect($response->baseResponse)->toBe($original)
         ->and($response->getContent())->toBe($body)
@@ -209,6 +209,7 @@ test('report-only POST overrides exclusions and reports JSON without changing th
     expect($reports)->toHaveCount(1)
         ->and($reports[0]->payload['method'])->toBe('POST')
         ->and($reports[0]->payload['languages'])->toBe(['en-us', 'en'])
+        ->and($reports[0]->payload['user_agent'])->toBe('Mozilla/5.0 (Macintosh)')
         ->and($reports[0]->payload['header_names'])->toContain('accept-language')
         ->and($reports[0]->payload['path_hash'])->toBe(hash_hmac('sha256', '/song/example/lyrics', 'sk_test_secret'))
         ->and($reports[0]->payload['logged_in'])->toBeTrue()

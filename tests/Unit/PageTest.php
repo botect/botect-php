@@ -111,6 +111,22 @@ test('records only bounded structural request metadata', function (): void {
     expect($this->dispatcher->deliveries[1]->payload['path_hash'])->toBe($payload['path_hash']);
 });
 
+test('a page record carries the user agent only when one is given, cut to 1,024 bytes', function (): void {
+    $page = $this->sdk->page();
+    $this->sdk->recordPage($page, 'GET', '/');
+    $this->sdk->recordPage($page, 'GET', '/', userAgent: 'Mozilla/5.0 (X11; Linux x86_64)');
+    $this->sdk->recordPage($page, 'GET', '/', userAgent: str_repeat('é', 600));
+    [$none, $given, $long] = array_map(fn ($delivery) => $delivery->payload, $this->dispatcher->deliveries);
+    expect($none)->not->toHaveKey('user_agent')
+        ->and($given['user_agent'])->toBe('Mozilla/5.0 (X11; Linux x86_64)')
+        ->and(strlen($long['user_agent']))->toBe(1024)->and(preg_match('//u', $long['user_agent']))->toBe(1);
+});
+
+test('a user agent that is not valid UTF-8 is left out and the page record still goes', function (): void {
+    expect($this->sdk->recordPage($this->sdk->page(), 'GET', '/', userAgent: "Mozilla/5.0 \xC3\x28"))->toBeTrue()
+        ->and($this->dispatcher->deliveries[0]->payload)->not->toHaveKey('user_agent');
+});
+
 test('server payloads include only an explicitly known login state', function (?bool $loggedIn): void {
     $page = $this->sdk->page(loggedIn: $loggedIn);
     $body = ['events' => [['request_id' => 'event_1', 'type' => 'js_probe', 'received_at' => '2026-09-08T00:00:00Z', 'payload' => ['js_passed' => true]]]];

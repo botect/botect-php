@@ -93,7 +93,7 @@ final readonly class TrackPage
                 }
             }
             if (! $request->attributes->get('botect.page_reported')) {
-                $botect->recordPage($page, $request->method(), $request->getPathInfo(), array_keys($request->headers->all()), (string) $request->header('Accept-Language', ''), (int) ((hrtime(true) - $started) / 1000000), $request->attributes->has('botect.client_ip') ? $request->attributes->get('botect.client_ip') : ClientIpResolverFactory::resolve($this->container)->resolve($request));
+                $botect->recordPage($page, $request->method(), $request->getPathInfo(), array_keys($request->headers->all()), (string) $request->header('Accept-Language', ''), (int) ((hrtime(true) - $started) / 1000000), $request->attributes->has('botect.client_ip') ? $request->attributes->get('botect.client_ip') : ClientIpResolverFactory::resolve($this->container)->resolve($request), (string) $request->userAgent());
             }
         } catch (Throwable) {
             return $response;

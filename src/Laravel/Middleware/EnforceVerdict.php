@@ -170,7 +170,7 @@ final readonly class EnforceVerdict
         }
         $request->attributes->set('botect.challenge_source', $source);
         if ($source === 'crowd' && ! $request->attributes->get('botect.page_reported')) {
-            if (! $botect->recordPage($page, $request->method(), $request->getPathInfo(), array_keys($request->headers->all()), (string) $request->header('Accept-Language', ''), (int) ((hrtime(true) - $started) / 1000000), $ip)) {
+            if (! $botect->recordPage($page, $request->method(), $request->getPathInfo(), array_keys($request->headers->all()), (string) $request->header('Accept-Language', ''), (int) ((hrtime(true) - $started) / 1000000), $ip, (string) $request->userAgent())) {
                 return null;
             }
             $request->attributes->set('botect.page_reported', true);

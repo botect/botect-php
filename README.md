@@ -415,7 +415,7 @@ The SDK never sends a private or reserved address. What it sends otherwise is de
 
 `auto` is a guess, and Botect treats guessed addresses accordingly: the events are still scored, but the address is kept for diagnostics only. It is never used for IP-based signals, never becomes the session's address, and cannot get an address listed for enforcement. Botect's dashboard shows a warning while a project's deliveries arrive with guessed or missing addresses. When `auto` has to guess, the SDK logs one warning naming the header it used and the setting that would make it explicit. A named header is only safe if the proxy in front of you overwrites it on every request; a header a client can set itself lets anyone report any address.
 
-Plain PHP applications pass the address as the last argument to `recordPage()` or the fifth argument (`observedIp`) to `forwardEvents()`, either as a string or as a `Botect\ClientIp`. A string counts as explicit.
+Plain PHP applications pass the address as the `observedIp` argument to `recordPage()` or the fifth argument (`observedIp`) to `forwardEvents()`, either as a string or as a `Botect\ClientIp`. A string counts as explicit.
 
 ### Tracking only some routes
 
@@ -746,7 +746,7 @@ if ($decision->action === 'challenge' && ! $cleared) {
 if (in_array($decision->action, ['challenge', 'block'], true) && ! $cleared) {
     $page ??= $botect->page($sessionCookie, $loggedIn);
     if ($botect->recordPage($page, $method, (string) $path, $names,
-        $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '', observedIp: $ip)) {
+        $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '', observedIp: $ip, userAgent: $ua)) {
         $noStore();
         setcookie('botect_server_session', $botect->sessionCookie($page),
             array_replace($cookieOptions, ['expires' => time() + 30 * 86400]));

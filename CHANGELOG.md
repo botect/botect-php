@@ -4,6 +4,14 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+### Added
+
+- **Page records carry the visitor's user agent.** The Laravel middleware sends the request's `User-Agent` with each page record, so a visitor that never runs the browser script still gets a device, OS and browser in Botect. Botect stores only a hash of it and what it names, never the text. Plain PHP passes it as the new last argument of `recordPage()` (`userAgent:`); it is optional, and leaving it out sends no user agent as before. Values longer than 1,024 bytes are cut on a character boundary, and a value that is not valid UTF-8 is left out so the page record still goes.
+
+### Upgrading
+
+- Botect accepts the new field from botect-web v0.12.6. An older Botect rejects page records that carry it, so update the SDK only once that release is live.
+
 ## v0.6.0 — 2026-12-06
 
 ### Changed
