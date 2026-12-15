@@ -2,15 +2,25 @@
 
 Notable changes to `botect/botect-php` are documented here. This changelog covers the PHP package; see the [Botect platform changelog](https://docs.botect.ai/changelog) for API and platform updates.
 
-## Unreleased
+## v0.8.0 — Unreleased
 
 ### Added
 
-- **Page records carry the visitor's user agent.** The Laravel middleware sends the request's `User-Agent` with each page record, so a visitor that never runs the browser script still gets a device, OS and browser in Botect. Botect stores only a hash of it and what it names, never the text. Plain PHP passes it as the new last argument of `recordPage()` (`userAgent:`); it is optional, and leaving it out sends no user agent as before. Values longer than 1,024 bytes are cut on a character boundary, and a value that is not valid UTF-8 is left out so the page record still goes.
+- **Signed crawler evidence.** Laravel forwards supported Web Bot Auth evidence on HTTPS GET page reports, including crowd denials. Plain PHP callers can pass the result of `WebBotAuthRequest::capture()` as the optional `webBotAuth` argument to `recordPage()`. Browser events and local enforcement are unchanged.
 
 ### Upgrading
 
-- Botect accepts the new field from botect-web v0.12.6. An older Botect rejects page records that carry it, so update the SDK only once that release is live.
+- SDK v0.8.0 requires botect-web `<version TBD>` for `web_bot_auth`. Deploy that release first and keep support enabled while upgraded SDKs are sending page reports.
+
+## v0.7.0 — Unreleased
+
+### Added
+
+- **Page records carry the visitor's user agent.** The Laravel middleware sends the request's `User-Agent` with each page record, so a visitor that never runs the browser script still gets a device, OS and browser in Botect. Botect stores only a hash of it and what it names, never the text. Plain PHP passes it as an optional argument of `recordPage()` (`userAgent:`). Leaving it out sends no user agent as before. Values longer than 1,024 bytes are cut on a character boundary, and a value that is not valid UTF-8 is left out so the page record still goes.
+
+### Upgrading
+
+- Botect accepts the v0.7.0 `user_agent` field from botect-web v0.12.6. An older Botect rejects page records that carry it, so update the SDK only once that release is live.
 
 ## v0.6.0 — 2026-12-06
 

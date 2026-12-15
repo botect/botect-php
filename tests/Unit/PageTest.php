@@ -11,6 +11,8 @@ use Botect\Support\PageTokens;
 use Botect\Testing\ArrayVerdictCache;
 use Botect\Testing\FakeDispatcher;
 use Botect\Tests\FakeTransport;
+use Botect\WebBotAuthRequest;
+use Illuminate\Filesystem\Filesystem;
 
 beforeEach(function (): void {
     $this->config = new Configuration('pk_test', 'sk_secret', serverIngestEnabled: true, ingestPath: '/collect/a1b2c3');
@@ -305,3 +307,58 @@ test('page-report normalization and local shape hashing share the exact same nam
     expect($normalized)->toBe(HeaderSignature::normalize($names))
         ->and(substr(hash('sha256', implode(',', $normalized)), 0, 32))->toBe(HeaderSignature::hash($names));
 });
+
+test('legacy calls and failed or inapplicable capture leave the page contract intact', function (): void {
+    $page = $this->sdk->page();
+    $headers = ['Signature' => 'a=:YQ==:', 'Signature-Agent' => '"https://you.com"', 'Signature-Input' => 'a=("@authority" "signature-agent");tag="web-bot-auth"'];
+    $valid = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers);
+    $headers['Signature-Input'] = 'a=("@authority" "signature-agent" "cookie");tag="web-bot-auth"';
+    $invalid = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers + ['cookie' => 'private']);
+    expect($valid)->not->toBeNull()->and($invalid)->toBeNull()
+        ->and($this->sdk->recordPage($page, 'GET', '/', [], '', 0, null, 'Browser'))->toBeTrue()
+        ->and($this->sdk->recordPage($page, 'GET', '/', userAgent: 'Browser', webBotAuth: $invalid))->toBeTrue()
+        ->and($this->sdk->recordPage($page, 'POST', '/', webBotAuth: $valid))->toBeTrue();
+    [$legacy, $fallback, $post] = $this->dispatcher->deliveries;
+    expect($legacy->payload)->not->toHaveKey('web_bot_auth')
+        ->and($fallback->payload)->toBe($legacy->payload)
+        ->and($post->payload)->not->toHaveKey('web_bot_auth');
+
+    $this->sdk->recordPage($page, 'GET', '/', webBotAuth: $valid);
+    $body = ['events' => [['request_id' => 'e1', 'type' => 'page', 'received_at' => '2026-09-08T00:00:00Z']]];
+    $otherCookie = $this->sdk->sessionCookie($this->sdk->page());
+    expect(fn () => $this->sdk->forwardEvents($page->token, $body, null, $otherCookie))->toThrow(SessionMismatchException::class)
+        ->and($this->dispatcher->deliveries)->toHaveCount(4);
+});
+
+test('plain PHP sends the five evidence fields with object components after delivery', function (string $mode, bool $extra): void {
+    $directory = $mode === 'spool' ? sys_get_temp_dir().'/botect-'.bin2hex(random_bytes(8)) : null;
+    $transport = new FakeTransport;
+    $transport->result = new Response(204, '');
+    $sdk = Botect::create($this->config, $directory, $transport, $mode);
+    $headers = [
+        'Signature' => 'sig2=:YQ==:',
+        'Signature-Agent' => '"https://you.com"',
+        'Signature-Input' => 'sig2=("@authority" "signature-agent"'.($extra ? ' "accept"' : '').');tag="web-bot-auth"',
+        'Accept' => 'text/html',
+    ];
+    $auth = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers);
+    try {
+        expect($sdk->recordPage($sdk->page(), 'GET', '/', webBotAuth: $auth))->toBeTrue()
+            ->and($transport->requests)->toBe([]);
+        $result = $mode === 'spool' ? $sdk->flush() : $sdk->sendPending();
+        expect($result->sent)->toBe(1);
+        $body = json_decode($transport->requests[0]['body'], false, 32, JSON_THROW_ON_ERROR);
+        expect($body->schema_version)->toBe(1)
+            ->and($body->web_bot_auth)->toEqual((object) [
+                'signature' => $headers['Signature'],
+                'signature_input' => $headers['Signature-Input'],
+                'signature_agent' => $headers['Signature-Agent'],
+                'authority' => 'site.test',
+                'components' => (object) ($extra ? ['accept' => 'text/html'] : []),
+            ])->and($body->web_bot_auth->components)->toBeInstanceOf(stdClass::class);
+    } finally {
+        if ($directory !== null) {
+            (new Filesystem)->deleteDirectory($directory);
+        }
+    }
+})->with(['deferred', 'spool'])->with([true, false]);

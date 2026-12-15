@@ -68,6 +68,11 @@ test('first-visit denial reports the original GET once and never injects collect
         config(['botect.enforcement.farm_signatures.action' => 'block']);
         $this->app->forgetInstance(Configuration::class);
     }
+    $this->request->headers->add([
+        'Signature' => 'sig2=:YQ==:',
+        'Signature-Agent' => '"https://you.com"',
+        'Signature-Input' => 'sig2=("@authority" "signature-agent" "user-agent");tag="web-bot-auth"',
+    ]);
     $calls = 0;
     $this->app->instance(ClientIpResolver::class, new class($calls) implements ClientIpResolver
     {
@@ -86,7 +91,9 @@ test('first-visit denial reports the original GET once and never injects collect
         ->and($this->dispatcher->forOperation(Operation::RecordPage))->toHaveCount(1)->and($this->transport->requests)->toBe([])
         ->and($this->request->attributes->get('botect.page_reported'))->toBeTrue();
     $payload = $this->dispatcher->forOperation(Operation::RecordPage)[0]->payload;
-    expect($payload['header_names'])->toBe(HeaderSignature::normalize(array_keys($this->request->headers->all())))
+    expect($payload['web_bot_auth']['components'])->toBe(['user-agent' => 'Browser'])
+        ->and($payload['web_bot_auth']['authority'])->toBe('customer.test')
+        ->and($payload['header_names'])->toBe(HeaderSignature::normalize(array_keys($this->request->headers->all())))
         ->and($payload['method'])->toBe('GET')->and($payload['logged_in'])->toBeFalse()->and($payload['had_session_cookie'])->toBeFalse();
     $events = array_values(array_filter($this->logger->records, fn ($record) => $record[1] === $action.'_issued'));
     expect($events)->toHaveCount(1)->and($events[0][2])->toBe(['source' => 'crowd', 'network_prefix' => '8.8.8.0/24', 'reason' => 'farm_signature', 'signature' => HeaderSignature::hash(array_keys($this->request->headers->all()))]);

@@ -11,6 +11,7 @@ use Botect\Delivery;
 use Botect\Operation;
 use Botect\Page;
 use Botect\Support\HeaderSignature;
+use Botect\WebBotAuthRequest;
 use Throwable;
 
 final readonly class RecordPageAction
@@ -23,7 +24,7 @@ final readonly class RecordPageAction
      *
      * @param  list<string>  $headerNames
      */
-    public function execute(Page $page, string $method, string $path, array $headerNames = [], string $acceptLanguage = '', int $durationMs = 0, ClientIp|string|null $observedIp = null, string $userAgent = ''): bool
+    public function execute(Page $page, string $method, string $path, array $headerNames = [], string $acceptLanguage = '', int $durationMs = 0, ClientIp|string|null $observedIp = null, string $userAgent = '', ?WebBotAuthRequest $webBotAuth = null): bool
     {
         if (! $this->configuration->serverIngestEnabled) {
             return false;
@@ -61,6 +62,10 @@ final readonly class RecordPageAction
             $userAgent = self::userAgent($userAgent);
             if ($userAgent !== null) {
                 $payload['user_agent'] = $userAgent;
+            }
+
+            if ($method === 'GET' && $webBotAuth !== null) {
+                $payload['web_bot_auth'] = $webBotAuth->toPayload();
             }
 
             // A plain string is the application's own answer: explicit, not inferred.

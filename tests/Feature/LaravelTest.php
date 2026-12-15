@@ -32,6 +32,7 @@ use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Blade;
@@ -83,6 +84,7 @@ test('tracking emits a signed HttpOnly cookie and an asynchronous sanitized page
     expect($cookies)->toHaveCount(1)->and($cookies[0]->isHttpOnly())->toBeTrue()
         ->and($cookies[0]->getSameSite())->toBe('lax')->and($response->headers->get('Cache-Control'))->toContain('no-store')
         ->and($this->dispatcher->forOperation(Operation::RecordPage))->toHaveCount(1)
+        ->and($this->dispatcher->deliveries[0]->payload)->not->toHaveKey('web_bot_auth')
         ->and($this->dispatcher->deliveries[0]->payload['logged_in'])->toBeFalse()
         ->and(json_encode($this->dispatcher->deliveries[0]->payload))->not->toContain('alice', 'secret')
         ->and($this->transport->requests)->toBe([]);
@@ -683,16 +685,7 @@ test('Laravel worker transport rejects oversized responses', function (): void {
 });
 
 test('Laravel worker processes queued writes and releases their unique lock', function (): void {
-    config(['queue.default' => 'database', 'queue.connections.database.queue' => 'application-jobs', 'queue.connections.database.driver' => 'database', 'queue.connections.database.connection' => 'testing', 'queue.connections.database.table' => 'jobs']);
-    Schema::create('jobs', function (Blueprint $table): void {
-        $table->bigIncrements('id');
-        $table->string('queue')->index();
-        $table->longText('payload');
-        $table->unsignedTinyInteger('attempts');
-        $table->unsignedInteger('reserved_at')->nullable();
-        $table->unsignedInteger('available_at');
-        $table->unsignedInteger('created_at');
-    });
+    createBotectTestQueue();
     $delivery = Delivery::make(Operation::AssertLoggedIn, 'sess_worker');
     $dispatcher = $this->app->make(QueueDispatcher::class);
     $this->transport->result = new Response(200, '{"logged_in":true,"asserted_at":"2026-09-08T00:00:00Z"}');
@@ -991,3 +984,117 @@ test('Laravel farm-signature response allowance is isolated from ordinary API ca
     $retimed = $transport->withResponseLimit(1048576)->withTimeouts(1000, 5000);
     expect($retimed->send('GET', 'https://api.botect.ai/v1/test', [], null)->body)->toBe($body);
 });
+
+function createBotectTestQueue(): void
+{
+    config(['queue.default' => 'database', 'queue.connections.database.queue' => 'application-jobs', 'queue.connections.database.driver' => 'database', 'queue.connections.database.connection' => 'testing', 'queue.connections.database.table' => 'jobs']);
+    Schema::create('jobs', function (Blueprint $table): void {
+        $table->bigIncrements('id');
+        $table->string('queue')->index();
+        $table->longText('payload');
+        $table->unsignedTinyInteger('attempts');
+        $table->unsignedInteger('reserved_at')->nullable();
+        $table->unsignedInteger('available_at');
+        $table->unsignedInteger('created_at');
+    });
+}
+
+test('signed tracking captures original fields once and binds the rendered event without evidence', function (): void {
+    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
+    Route::post('/collect', IngestController::class);
+    Route::get('/signed', function (Request $request) {
+        $request->headers->set('Accept-Language', 'changed');
+        $request->headers->remove('Signature');
+        $request->headers->set('Host', 'other.test');
+
+        return response('<html><head></head></html>');
+    })->middleware('botect.track');
+    $response = $this->get('https://site.test:8443/signed', [
+        'Signature' => 'sig2=:YQ==:',
+        'Signature-Agent' => '"https://you.com"',
+        'Signature-Input' => 'sig2=("@authority" "signature-agent" "accept-language");tag="web-bot-auth"',
+        'Accept-Language' => 'en-US, fr;q=0.7',
+        'X-Forwarded-Host' => 'untrusted.test',
+    ])->assertOk();
+    $pages = $this->dispatcher->forOperation(Operation::RecordPage);
+    expect($pages)->toHaveCount(1);
+    $page = $pages[0]->payload;
+    expect($page['web_bot_auth']['authority'])->toBe('site.test:8443')
+        ->and($page['web_bot_auth']['components'])->toBe(['accept-language' => 'en-US, fr;q=0.7'])
+        ->and($response->getContent())->not->toContain('sig2', 'web_bot_auth');
+    expect(preg_match('/page_token=([^"]+)/', $response->getContent(), $matches))->toBe(1);
+    $this->postJson('/collect?page_token='.$matches[1], ['events' => [
+        ['request_id' => 'event_1', 'type' => 'page', 'received_at' => '2026-09-08T00:00:00Z'],
+    ]])->assertAccepted();
+    $event = $this->dispatcher->forOperation(Operation::ForwardEvents)[0]->payload;
+    expect($event['page_id'])->toBe($page['page_id'])
+        ->and($event['session_token'])->toBe($page['session_token'])
+        ->and(json_encode($event))->not->toContain('web_bot_auth', 'sig2');
+});
+
+test('signed tracking uses the original HTTPS authority behind a trusted proxy', function (string $port, string $authority): void {
+    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
+    Route::get('/signed', fn () => response('<html><head></head></html>'))->middleware('botect.track');
+    $proxies = Request::getTrustedProxies();
+    $headers = Request::getTrustedHeaderSet();
+
+    try {
+        $this->withoutMiddleware(TrustProxies::class);
+        Request::setTrustedProxies(['10.0.0.2'], Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_HOST | Request::HEADER_X_FORWARDED_PORT);
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.2'])->get('http://internal.test:8080/signed', [
+            'X-Forwarded-Proto' => 'https',
+            'X-Forwarded-Host' => 'site.test',
+            'X-Forwarded-Port' => $port,
+            'Signature' => 'sig2=:YQ==:',
+            'Signature-Agent' => '"https://you.com"',
+            'Signature-Input' => 'sig2=("@authority" "signature-agent");tag="web-bot-auth"',
+        ])->assertOk();
+
+        $pages = $this->dispatcher->forOperation(Operation::RecordPage);
+        expect($pages)->toHaveCount(1)
+            ->and($pages[0]->payload['web_bot_auth']['authority'])->toBe($authority);
+    } finally {
+        Request::setTrustedProxies($proxies, $headers);
+    }
+})->with([['443', 'site.test'], ['8443', 'site.test:8443']]);
+
+test('database queue worker transmits signed page components as a JSON object', function (bool $extra): void {
+    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
+    createBotectTestQueue();
+    $this->app->instance(Dispatcher::class, $this->app->make(QueueDispatcher::class));
+    $this->transport->result = new Response(204, '');
+    Route::get('/queued', fn () => response('<html><head></head></html>'))->middleware('botect.track');
+    $headers = [
+        'Signature' => 'sig2=:YQ==:',
+        'Signature-Agent' => '"https://you.com"',
+        'Signature-Input' => 'sig2=("@authority" "signature-agent"'.($extra ? ' "accept"' : '').');tag="web-bot-auth"',
+        'Accept' => 'text/html',
+    ];
+    $this->get('https://site.test/queued', $headers)->assertOk();
+    expect(DB::table('jobs')->count())->toBe(1)->and($this->transport->requests)->toBe([]);
+    $this->artisan('queue:work', ['--once' => true, '--sleep' => 0])->assertSuccessful();
+    $auth = json_decode($this->transport->requests[0]['body'], false, 32, JSON_THROW_ON_ERROR)->web_bot_auth;
+    expect($auth->components)->toBeInstanceOf(stdClass::class)
+        ->and((array) $auth->components)->toBe($extra ? ['accept' => 'text/html'] : [])
+        ->and($auth->signature_input)->toBe($headers['Signature-Input'])
+        ->and($auth->signature)->toBe($headers['Signature'])
+        ->and($auth->signature_agent)->toBe($headers['Signature-Agent'])
+        ->and($auth->authority)->toBe('site.test');
+})->with([true, false]);
+
+test('malformed or ambiguous evidence still delivers the ordinary tracked page', function (string $input): void {
+    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
+    $request = Request::create('https://site.test/page');
+    $request->headers->add([
+        'Signature' => 'sig2=:YQ==:',
+        'Signature-Agent' => '"https://you.com"',
+        'Signature-Input' => $input,
+        'Accept' => ['text/html', 'text/plain'],
+        'Authorization' => 'private',
+    ]);
+    (new TrackPage($this->app))->handle($request, fn () => response('<html><head></head></html>', 200, ['Content-Type' => 'text/html']));
+    $pages = $this->dispatcher->forOperation(Operation::RecordPage);
+    expect($pages)->toHaveCount(1)
+        ->and($pages[0]->payload)->not->toHaveKey('web_bot_auth')
+        ->and(json_encode($pages[0]->payload))->not->toContain('sig2', 'private');
+})->with(['sig2=(', 'sig2=("@authority" "signature-agent" "accept");tag="web-bot-auth"', 'sig2=("@authority" "signature-agent" "authorization");tag="web-bot-auth"']);

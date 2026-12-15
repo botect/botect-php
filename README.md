@@ -448,6 +448,23 @@ An absent or invalid cookie returns `null`; check for a token before calling `lo
 
 Plain PHP applications can build the same integration using `page()`, `sessionCookie()`, `recordPage()`, `collector($page)`, and `forwardEvents()`. Set `serverIngestEnabled: true` in `Configuration`, and implement the local POST handler at `ingestPath` to pass the signed page token and decoded collector body to `forwardEvents()`. Pass the raw value of the visitor's session cookie as its fourth argument and answer `Botect\Exceptions\SessionMismatchException` (an `InvalidArgumentException`) with HTTP 409; a missing or unverifiable cookie is ignored. The plain PHP core does not register routes or set cookies for you.
 
+### Signed crawler requests
+
+SDK v0.8.0 requires botect-web `<version TBD>` for `web_bot_auth` on page hits. Deploy that release first. Older servers reject page hits containing the new field.
+
+Laravel captures Web Bot Auth evidence automatically for tracked HTTPS GETs and for pages reported during crowd denials. Configure trusted proxies so Laravel sees the original HTTPS scheme, host and port. Botect verifies the evidence asynchronously. A signature grants no bypass for a challenge or block.
+
+The signature must cover `@authority` and `signature-agent`. It can also cover `@method`, `@scheme`, `user-agent`, `accept`, `accept-language` and `accept-encoding`. The page report includes the three signature fields, the effective authority and exact values of the additional headers covered. Signatures requiring paths, queries, cookies, credentials or other fields are skipped. Missing, ambiguous or oversized evidence leaves ordinary tracking intact. Keep queues and spool files private because they can temporarily hold these values. Browser events carry no signing evidence.
+
+In plain PHP, capture the original headers before application code changes them. Use the effective scheme and authority from trusted server configuration or proxy handling. Supply header values as strings or lists of strings, preserving duplicates.
+
+```php
+$evidence = \Botect\WebBotAuthRequest::capture(
+    $method, $scheme, $authority, $headers,
+);
+$botect->recordPage($page, $method, $path, array_keys($headers), webBotAuth: $evidence);
+```
+
 ## Optional Laravel enforcement
 
 Enable `enforcement.enabled` in `config/botect.php`, then apply the middleware to the routes you want to protect:
