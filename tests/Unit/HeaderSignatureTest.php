@@ -21,3 +21,10 @@ foreach ($fixtures as $fixture) {
             ->and(HeaderSignature::hash($fixture['header_names']))->toBe($fixture['shape']);
     });
 }
+
+test('signing fields leave the original eighteen-name fingerprint byte-identical', function (): void {
+    $names = ['accept', 'accept-language', 'accept-encoding', 'cache-control', 'connection', 'cookie', 'host', 'pragma', 'referer', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user', 'upgrade-insecure-requests', 'user-agent'];
+    $signed = ['Signature', ...$names, 'Signature-Agent', 'Signature-Input'];
+    expect(HeaderSignature::normalize($signed))->toBe($names)
+        ->and(HeaderSignature::hash($signed))->toBe('d37f4ce854f40b91ac0a3dea6ea66dc3');
+});
