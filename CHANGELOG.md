@@ -4,6 +4,8 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+## v0.9.0 — 2026-12-16
+
 ### Breaking
 
 - **Admission proof renamed to ticket.** Upgrade to the matching botect-web release and collector 1.8.0 first.
