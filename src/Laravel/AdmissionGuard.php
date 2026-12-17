@@ -9,7 +9,7 @@ use Botect\Botect;
 use Botect\Configuration;
 use Botect\Laravel\Contracts\ClientIpResolver;
 use Botect\Laravel\Http\VisitorSessionCookie;
-use Botect\Support\AdmissionProof;
+use Botect\Support\AdmissionTicket;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Psr\Log\LoggerInterface;
@@ -24,7 +24,7 @@ final readonly class AdmissionGuard
     {
         $headers = ['Cache-Control' => 'private, no-store'];
         try {
-            $data = AdmissionProof::bootstrap(app(Configuration::class), app(VisitorSessionCookie::class)->read($this->request),
+            $data = AdmissionTicket::bootstrap(app(Configuration::class), app(VisitorSessionCookie::class)->read($this->request),
                 app(ClientIpResolver::class)->resolve($this->request));
             if ($data !== null) {
                 $cookie = new Cookie(config('botect.cookie_name'), $data['cookie'], time() + 60 * config('botect.cookie_minutes'), '/', null, true, true, false, 'lax');

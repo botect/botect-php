@@ -18,7 +18,7 @@ final readonly class CollectorController
         try {
             $url = app(Configuration::class)->collectorUrl;
             $cache = app('cache')->store(config('botect.cache_store'));
-            $key = 'botect:collector:'.hash('sha256', $url);
+            $key = 'botect:collector:at1:'.hash('sha256', $url);
             $copy = $this->read($cache->get($key));
             if ($copy === null || now()->timestamp >= $copy['fetched'] + $ttl) {
                 $cache->lock($key.':refresh', 15)->get(function () use ($cache, $key, $ttl, $url, &$copy): void {
@@ -65,6 +65,8 @@ final readonly class CollectorController
     private function valid(string $body): bool
     {
         return strlen($body) <= 262144 && str_contains($body, 'data-probe-endpoint')
+            // Match the probe payload keys even when the collector is minified.
+            && preg_match('~\bsession_token\s*:\s*[\w$]+\s*,\s*ticket\s*:[^,{}]+,\s*probe\s*:~', $body) === 1
             && ! str_starts_with(ltrim($body, "\xEF\xBB\xBF \t\n\r\0\x0B\x0C"), '<');
     }
 }

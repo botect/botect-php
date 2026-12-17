@@ -2,6 +2,16 @@
 
 Notable changes to `botect/botect-php` are documented here. This changelog covers the PHP package; see the [Botect platform changelog](https://docs.botect.ai/changelog) for API and platform updates.
 
+## Unreleased
+
+### Breaking
+
+- **Admission proof renamed to ticket.** Upgrade to the matching botect-web release and collector 1.8.0 first.
+  Replace `Botect\Support\AdmissionProof` with `Botect\Support\AdmissionTicket` and `X-Botect-Proof` with
+  `X-Botect-Ticket`. The bootstrap response, probe body and plain PHP admission context use `ticket` instead
+  of `proof`. Signed tokens now start with `at1.` and both API calls send `ticket_id` instead of `proof_id`.
+  The four `proof_*` retry reasons are now `ticket_missing`, `ticket_mismatch`, `ticket_spent` and `ticket_expired`.
+
 ## v0.8.0 — 2026-12-16
 
 ### Added

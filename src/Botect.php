@@ -81,7 +81,7 @@ final readonly class Botect
     }
 
     /** Laravel resolves these fields from the current request, ignoring supplied overrides.
-     * @param  array{cookie?:string,proof?:string,client_ip?:ClientIp,logged_in?:bool}  $context
+     * @param  array{cookie?:string,ticket?:string,client_ip?:ClientIp,logged_in?:bool}  $context
      */
     public function admit(string $token, string $route, array $context = []): Admission
     {

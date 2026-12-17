@@ -105,7 +105,7 @@ final class BotectServiceProvider extends ServiceProvider
 
                 return [
                     'token' => $request->header('X-Botect-Session'),
-                    'proof' => $request->header('X-Botect-Proof'),
+                    'ticket' => $request->header('X-Botect-Ticket'),
                     'cookie' => $app->make(VisitorSessionCookie::class)->read($request),
                     'client_ip' => $app->make(ClientIpResolver::class)->resolve($request),
                     'logged_in' => LoggedInState::of($app, $request) ?? false,

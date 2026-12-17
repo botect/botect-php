@@ -8,7 +8,7 @@ use Botect\ApiClient;
 use Botect\Configuration;
 use Botect\Exceptions\DeliveryException;
 use Botect\Laravel\Contracts\ClientIpResolver;
-use Botect\Support\AdmissionProof;
+use Botect\Support\AdmissionTicket;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use stdClass;
@@ -31,20 +31,20 @@ final readonly class VerifiedProbeController
                 return $this->reply(413);
             }
 
-            // Decode the original bytes so middleware cannot trim an invalid proof into a valid one.
+            // Decode the original bytes so middleware cannot trim an invalid ticket into a valid one.
             $data = json_decode($request->getContent(), false, 8);
-            if (! is_string($data->session_token ?? null) || ! is_string($data->proof ?? null)
+            if (! is_string($data->session_token ?? null) || ! is_string($data->ticket ?? null)
                 || ! $this->validProbe($data->probe ?? null)) {
                 return $this->reply(422);
             }
-            $proof = AdmissionProof::verify($config, $data->session_token, $data->proof,
+            $ticket = AdmissionTicket::verify($config, $data->session_token, $data->ticket,
                 app(VisitorSessionCookie::class)->read($request), app(ClientIpResolver::class)->resolve($request));
-            if ($proof === null) {
+            if ($ticket === null) {
                 return $this->reply(409);
             }
 
             $accepted = app(ApiClient::class)->verifiedProbe($data->session_token, [
-                'proof_id' => $proof->id, 'expires_at' => $proof->expiresAt, 'ip' => $proof->ip, 'probe' => $data->probe,
+                'ticket_id' => $ticket->id, 'expires_at' => $ticket->expiresAt, 'ip' => $ticket->ip, 'probe' => $data->probe,
             ]);
 
             return $this->reply($accepted ? 200 : 503);
