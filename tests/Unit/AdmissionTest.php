@@ -7,7 +7,7 @@ use Botect\ClientIp;
 use Botect\Configuration;
 use Botect\Exceptions\DeliveryException;
 use Botect\Http\Response;
-use Botect\Support\AdmissionProof;
+use Botect\Support\AdmissionTicket;
 use Botect\Testing\ArrayVerdictCache;
 use Botect\Testing\FakeDispatcher;
 use Botect\Tests\FakeTransport;
@@ -17,32 +17,44 @@ beforeEach(function () {
     $this->ip = ClientIp::fromString('2606:4700:4700::1111', 'request');
     $this->http = new FakeTransport;
     $this->sdk = new Botect($this->config, new FakeDispatcher, new ArrayVerdictCache, $this->http);
-    $this->data = AdmissionProof::bootstrap($this->config, null, $this->ip);
+    $this->data = AdmissionTicket::bootstrap($this->config, null, $this->ip);
     $this->token = $this->data['session_token'];
-    $this->context = ['cookie' => $this->data['cookie'], 'proof' => $this->data['proof'], 'client_ip' => $this->ip];
+    $this->context = ['cookie' => $this->data['cookie'], 'ticket' => $this->data['ticket'], 'client_ip' => $this->ip];
 });
 
-test('proof uses literal private key, LF separators, packed IPv6 and a half-open minute', function () {
-    $proof = $this->data['proof'];
-    expect($proof)->toMatch('/^ap1\.[a-f0-9]{32}\.[1-9][0-9]*\.[a-zA-Z0-9_-]{43}$/D');
-    [, $id, $issued, $mac] = explode('.', $proof);
-    $message = "botect:protected-route:ap1\npk_site\n$id\n$issued\n$this->token\n26064700470000000000000000001111";
+test('ticket uses literal private key, LF separators, packed IPv6 and a half-open minute', function () {
+    $ticket = $this->data['ticket'];
+    expect($ticket)->toMatch('/^at1\.[a-f0-9]{32}\.[1-9][0-9]*\.[a-zA-Z0-9_-]{43}$/D');
+    [, $id, $issued, $mac] = explode('.', $ticket);
+    $message = "botect:protected-route:at1\npk_site\n$id\n$issued\n$this->token\n26064700470000000000000000001111";
     expect($mac)->toBe(rtrim(strtr(base64_encode(hash_hmac('sha256', $message, 'sk_secret', true)), '+/', '-_'), '='));
-    $verify = fn (int $offset, string $value) => AdmissionProof::verify($this->config, $this->token, $value, $this->data['cookie'], $this->ip, (int) $issued + $offset);
-    expect($verify(-1, $proof))->toBeNull()
-        ->and($verify(0, $proof)->id)->toBe($id)
-        ->and($verify(59, $proof)->expiresAt)->toBe((int) $issued + 60)
-        ->and($verify(60, $proof))->toBeNull();
-    foreach (["ap1.$id.0$issued.$mac", "$proof=", "$proof\n", "ap1.$id.$issued.".str_repeat('a', 43), strtoupper($proof)] as $invalid) {
+    $verify = fn (int $offset, string $value) => AdmissionTicket::verify($this->config, $this->token, $value, $this->data['cookie'], $this->ip, (int) $issued + $offset);
+    expect($verify(-1, $ticket))->toBeNull()
+        ->and($verify(0, $ticket)->id)->toBe($id)
+        ->and($verify(59, $ticket)->expiresAt)->toBe((int) $issued + 60)
+        ->and($verify(60, $ticket))->toBeNull();
+    foreach (["at1.$id.0$issued.$mac", "$ticket=", "$ticket\n", "at1.$id.$issued.".str_repeat('a', 43), strtoupper($ticket)] as $invalid) {
         expect($verify(0, $invalid))->toBeNull();
     }
 });
 
+test('admission rejects a correctly signed legacy token and a legacy prefix on a current ticket', function () {
+    [, $id, $issued, $mac] = explode('.', $this->data['ticket']);
+    $message = "botect:protected-route:ap1\npk_site\n$id\n$issued\n$this->token\n26064700470000000000000000001111";
+    $legacyMac = rtrim(strtr(base64_encode(hash_hmac('sha256', $message, 'sk_secret', true)), '+/', '-_'), '=');
+
+    foreach ([$legacyMac, $mac] as $signature) {
+        $context = ['ticket' => "ap1.$id.$issued.$signature"] + $this->context;
+        expect($this->sdk->admit($this->token, 'lyrics', $context)->reason)->toBe('ticket_missing');
+    }
+    expect($this->http->requests)->toBe([]);
+});
+
 test('missing, inferred, malformed and mismatched evidence never reaches the API', function () {
     $inferred = new ClientIp($this->ip->ip, 'header', true);
-    expect(AdmissionProof::bootstrap($this->config, null, $inferred))->toBeNull();
+    expect(AdmissionTicket::bootstrap($this->config, null, $inferred))->toBeNull();
     foreach ([
-        ['cookie' => null], ['proof' => ''], ['proof' => []], ['cookie' => $this->data['cookie'].'x'],
+        ['cookie' => null], ['ticket' => ''], ['ticket' => []], ['cookie' => $this->data['cookie'].'x'],
         ['cookie' => $this->sdk->sessionCookie($this->sdk->page())], ['client_ip' => $inferred],
         ['client_ip' => '8.8.8.8'], ['client_ip' => new ClientIp('8.8.8.8', 'request')], ['logged_in' => 'true'],
     ] as $override) {
@@ -70,7 +82,7 @@ test('each admission is immediate with a fresh id and independent HTTP limits', 
         ->and($request['headers']['Authorization'])->toBe('Bearer sk_secret')
         ->and(json_decode($request['body'], true))->toBe([
             'route' => 'lyrics', 'ip' => $this->ip->ip, 'logged_in' => true,
-            'request_id' => $first->requestId, 'proof_id' => explode('.', $this->data['proof'])[1],
+            'request_id' => $first->requestId, 'ticket_id' => explode('.', $this->data['ticket'])[1],
         ]);
 });
 
@@ -96,7 +108,10 @@ test('admission maps HTTP responses without retrying', function ($status, $body,
     expect($result->decision)->toBe($decision)->and($result->retryAfterMs)->toBe($delay)
         ->and($this->http->requests)->toHaveCount(1);
 })->with([
-    [200, '{"decision":"retry","reason":"proof_spent","retry_after_ms":250}', 'retry', 250],
+    [200, '{"decision":"retry","reason":"ticket_missing","retry_after_ms":250}', 'retry', 250],
+    [200, '{"decision":"retry","reason":"ticket_mismatch","retry_after_ms":250}', 'retry', 250],
+    [200, '{"decision":"retry","reason":"ticket_spent","retry_after_ms":250}', 'retry', 250],
+    [200, '{"decision":"retry","reason":"ticket_expired","retry_after_ms":250}', 'retry', 250],
     [200, '{"decision":"deny","reason":"webdriver"}', 'deny', null],
     [200, '{"decision":"admit","reason":"trusted"}', 'admit', null],
     [200, '{"decision":"admit","reason":"webdriver"}', 'unavailable', null],

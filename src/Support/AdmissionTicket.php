@@ -7,11 +7,11 @@ namespace Botect\Support;
 use Botect\ClientIp;
 use Botect\Configuration;
 
-final readonly class AdmissionProof
+final readonly class AdmissionTicket
 {
     private function __construct(public string $id, public int $expiresAt, public string $ip) {}
 
-    /** @return array{session_token:string, proof:string, cookie:string}|null */
+    /** @return array{session_token:string, ticket:string, cookie:string}|null */
     public static function bootstrap(Configuration $config, ?string $cookie, ?ClientIp $client): ?array
     {
         $ip = self::trusted($client);
@@ -26,16 +26,16 @@ final readonly class AdmissionProof
 
         return [
             'session_token' => $page->sessionToken,
-            'proof' => "ap1.{$page->id}.{$page->issuedAt}.{$mac}",
+            'ticket' => "at1.{$page->id}.{$page->issuedAt}.{$mac}",
             'cookie' => $tokens->cookie($page),
         ];
     }
 
-    public static function verify(Configuration $config, string $token, string $proof, ?string $cookie, ?ClientIp $client, ?int $now = null): ?self
+    public static function verify(Configuration $config, string $token, string $ticket, ?string $cookie, ?ClientIp $client, ?int $now = null): ?self
     {
         $ip = self::trusted($client);
         if ($ip === null || $cookie === null || (new PageTokens($config))->readCookie($cookie) !== $token
-            || ! preg_match('/^ap1\.([a-f0-9]{32})\.([1-9][0-9]{0,17})\.([A-Za-z0-9_-]{43})$/D', $proof, $parts)) {
+            || ! preg_match('/^at1\.([a-f0-9]{32})\.([1-9][0-9]{0,17})\.([A-Za-z0-9_-]{43})$/D', $ticket, $parts)) {
             return null;
         }
         [, $id, $issued, $mac] = $parts;
@@ -55,7 +55,7 @@ final readonly class AdmissionProof
 
     private static function mac(Configuration $config, string $id, int $iat, string $token, string $ip): string
     {
-        $message = implode("\n", ['botect:protected-route:ap1', $config->siteKey, $id, $iat, $token, bin2hex(inet_pton($ip))]);
+        $message = implode("\n", ['botect:protected-route:at1', $config->siteKey, $id, $iat, $token, bin2hex(inet_pton($ip))]);
 
         return rtrim(strtr(base64_encode(hash_hmac('sha256', $message, $config->privateKey, true)), '+/', '-_'), '=');
     }

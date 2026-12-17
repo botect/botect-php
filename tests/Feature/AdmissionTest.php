@@ -21,7 +21,7 @@ beforeEach(function () {
     Route::middleware('web')->get('/bootstrap', fn (AdmissionGuard $guard) => $guard->bootstrap());
     Route::middleware('web')->post('/paid', fn (AdmissionGuard $guard) => response()->json($guard->check('lyrics')));
     $this->probe = [
-        'collector_version' => '1.7.0', 'js_passed' => true, 'webdriver' => false, 'headless_ua' => false,
+        'collector_version' => '1.8.0', 'js_passed' => true, 'webdriver' => false, 'headless_ua' => false,
         'headless' => false, 'zero_viewport' => false, 'missing_plugins' => false, 'navigator_anomaly' => false, 'languages' => ['en'],
     ];
     $this->bootstrap = function () {
@@ -42,7 +42,7 @@ test('bootstrap ignores input, sets a secure cookie, and reuses only a verified 
         ->and(app(Botect::class)->sessionToken($cookie->getValue()))->toBe($first['session_token'])
         ->and($first['session_token'])->not->toBe('browser')
         ->and($response->json('session_token'))->toBe($first['session_token'])
-        ->and($response->json('proof'))->not->toBe($first['proof']);
+        ->and($response->json('ticket'))->not->toBe($first['ticket']);
     $this->withUnencryptedCookie('botect_server_session', 'bad-signature');
     expect(($this->bootstrap)()['session_token'])->not->toBe($first['session_token']);
     $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1'])->getJson('/bootstrap')->assertStatus(503);
@@ -54,13 +54,25 @@ test('probe outside web accepts an encrypted cookie and forwards only verified f
     $this->http->result = new Response(200, '{"accepted":true}');
     $response = $this->postJson('/_botect/probe', $data + ['probe' => $this->probe, 'ip' => '1.1.1.1']);
     $response->assertOk()->assertExactJson(['accepted' => true]);
-    [, $id, $iat] = explode('.', $data['proof']);
+    [, $id, $iat] = explode('.', $data['ticket']);
     expect($response->headers->get('Cache-Control'))->toContain('no-store')
         ->and($this->http->requests)->toHaveCount(1);
     $sent = $this->http->requests[0];
     expect($sent['url'])->toBe('https://api.botect.ai/v1/sessions/'.$data['session_token'].'/verified-probe')
         ->and($sent['method'])->toBe('POST')->and($sent['headers']['Authorization'])->toBe('Bearer sk_test_secret')
-        ->and(json_decode($sent['body'], true))->toBe(['proof_id' => $id, 'expires_at' => (int) $iat + 60, 'ip' => '8.8.8.8', 'probe' => $this->probe]);
+        ->and(json_decode($sent['body'], true))->toBe(['ticket_id' => $id, 'expires_at' => (int) $iat + 60, 'ip' => '8.8.8.8', 'probe' => $this->probe]);
+});
+
+test('legacy header and probe field cannot supply a valid ticket', function () {
+    $data = ($this->bootstrap)();
+    $this->postJson('/paid', [], [
+        'X-Botect-Session' => $data['session_token'],
+        'X-Botect-Proof' => $data['ticket'],
+    ])->assertJsonPath('admission.decision', 'retry')->assertJsonPath('admission.reason', 'ticket_missing');
+    $this->postJson('/_botect/probe', [
+        'session_token' => $data['session_token'], 'proof' => $data['ticket'], 'probe' => $this->probe,
+    ])->assertUnprocessable();
+    expect($this->http->requests)->toBe([]);
 });
 
 test('probe requires a positive synchronous acknowledgement', function ($status, $body) {
@@ -74,12 +86,12 @@ test('probe requires a positive synchronous acknowledgement', function ($status,
 test('probe and admission recheck current cookie and trusted IP, rejecting malformed input locally', function () {
     $data = ($this->bootstrap)();
     $body = $data + ['probe' => $this->probe];
-    $headers = ['X-Botect-Session' => $data['session_token'], 'X-Botect-Proof' => $data['proof']];
+    $headers = ['X-Botect-Session' => $data['session_token'], 'X-Botect-Ticket' => $data['ticket']];
     $this->postJson('/_botect/probe', $body, ['Origin' => 'https://other.example'])->assertForbidden();
-    foreach ([['js_passed' => 1], ['languages' => [1]], ['collector_version' => 'bad'], ['proof' => 'leak']] as $bad) {
+    foreach ([['js_passed' => 1], ['languages' => [1]], ['collector_version' => 'bad'], ['ticket' => 'leak']] as $bad) {
         $this->postJson('/_botect/probe', $data + ['probe' => $bad + $this->probe])->assertUnprocessable();
     }
-    $this->postJson('/_botect/probe', ['proof' => $data['proof'].' '] + $body)->assertStatus(409);
+    $this->postJson('/_botect/probe', ['ticket' => $data['ticket'].' '] + $body)->assertStatus(409);
     $this->postJson('/_botect/probe', ['session_token' => 'other'] + $body)->assertStatus(409);
     foreach (['1.1.1.1', '127.0.0.1', '8.8.8.8'] as $ip) {
         $this->withServerVariables(['REMOTE_ADDR' => $ip]);
@@ -95,7 +107,7 @@ test('probe and admission recheck current cookie and trusted IP, rejecting malfo
 test('guard observes and records then enforces server decisions and ignores browser assertions', function () {
     config(['botect.admission_timeout_ms' => 275]);
     $data = ($this->bootstrap)();
-    $headers = ['X-Botect-Session' => $data['session_token'], 'X-Botect-Proof' => $data['proof']];
+    $headers = ['X-Botect-Session' => $data['session_token'], 'X-Botect-Ticket' => $data['ticket']];
     $this->http->result = new Response(200, '{"decision":"deny","reason":"headless_ua"}');
     $this->postJson('/paid', ['route' => 'free', 'logged_in' => true, 'request_id' => 'fake'], $headers)
         ->assertJsonPath('allowed', true)->assertJsonPath('admission.decision', 'deny');
@@ -113,12 +125,12 @@ test('only enforced outage allows spend the shared hourly cap', function () {
     config(['botect.protected_routes.hourly_allow_cap' => 1, 'botect.cache_store' => 'shared',
         'cache.stores.shared' => ['driver' => 'array']]);
     $data = ($this->bootstrap)();
-    $headers = ['X-Botect-Session' => $data['session_token'], 'X-Botect-Proof' => $data['proof']];
+    $headers = ['X-Botect-Session' => $data['session_token'], 'X-Botect-Ticket' => $data['ticket']];
     $this->http->result = new Response(503);
     $this->postJson('/paid', [], $headers)->assertJsonPath('allowed', true);
     config(['botect.protected_routes.action' => 'enforce']);
     $this->postJson('/paid')->assertJsonPath('allowed', false)->assertJsonPath('admission.decision', 'retry');
-    $this->http->result = new Response(200, '{"decision":"retry","reason":"proof_missing","retry_after_ms":250}');
+    $this->http->result = new Response(200, '{"decision":"retry","reason":"ticket_missing","retry_after_ms":250}');
     $this->postJson('/paid', [], $headers)->assertJsonPath('allowed', false);
     $this->http->result = new Response(503);
     $this->postJson('/paid', [], $headers)->assertJsonPath('allowed', true)->assertJsonPath('admission.decision', 'unavailable');
@@ -154,17 +166,17 @@ test('Laravel admit requires both live headers even with valid caller overrides'
     $data = ($this->bootstrap)();
     Route::middleware('web')->post('/direct', function () use ($data) {
         $result = \Botect\Laravel\Facades\Botect::admit($data['session_token'], 'lyrics', [
-            'proof' => $data['proof'], 'client_ip' => new ClientIp('8.8.8.8', 'request'),
+            'ticket' => $data['ticket'], 'client_ip' => new ClientIp('8.8.8.8', 'request'),
             'cookie' => request()->cookie('botect_server_session'), 'logged_in' => true,
         ]);
 
         return response()->json($result);
     });
     $this->postJson('/direct', [], ['X-Botect-Session' => $data['session_token']])->assertJsonPath('decision', 'retry');
-    $this->postJson('/direct', [], ['X-Botect-Proof' => $data['proof']])->assertJsonPath('decision', 'retry');
+    $this->postJson('/direct', [], ['X-Botect-Ticket' => $data['ticket']])->assertJsonPath('decision', 'retry');
     expect($this->http->requests)->toBe([]);
     $this->http->result = new Response(200, '{"decision":"admit","reason":"verified"}');
-    $this->postJson('/direct', [], ['X-Botect-Session' => $data['session_token'], 'X-Botect-Proof' => $data['proof']])->assertJsonPath('decision', 'admit');
+    $this->postJson('/direct', [], ['X-Botect-Session' => $data['session_token'], 'X-Botect-Ticket' => $data['ticket']])->assertJsonPath('decision', 'admit');
     expect(json_decode($this->http->requests[0]['body'], true)['logged_in'])->toBeFalse();
 });
 
@@ -173,7 +185,7 @@ test('a resolver marking the same IP inferred invalidates all three steps', func
     $this->mock(ClientIpResolver::class)->shouldReceive('resolve')->andReturn(new ClientIp('8.8.8.8', 'header', true));
     $this->getJson('/bootstrap')->assertStatus(503);
     $this->postJson('/_botect/probe', $data + ['probe' => $this->probe])->assertStatus(409);
-    $this->postJson('/paid', [], ['X-Botect-Session' => $data['session_token'], 'X-Botect-Proof' => $data['proof']])
+    $this->postJson('/paid', [], ['X-Botect-Session' => $data['session_token'], 'X-Botect-Ticket' => $data['ticket']])
         ->assertJsonPath('admission.decision', 'retry');
     expect($this->http->requests)->toBe([]);
 });

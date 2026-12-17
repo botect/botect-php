@@ -8,7 +8,7 @@ final readonly class Admission
 {
     private function __construct(public string $decision, public string $reason, public ?int $retryAfterMs, public ?string $requestId) {}
 
-    public static function retry(string $reason = 'proof_missing'): self
+    public static function retry(string $reason = 'ticket_missing'): self
     {
         return new self('retry', $reason, 250, null);
     }
@@ -25,7 +25,7 @@ final readonly class Admission
         $reasons = match ($decision) {
             'admit' => ['verified', 'trusted'],
             'deny' => ['webdriver', 'headless_ua'],
-            'retry' => ['invalid_payload', 'request_conflict', 'proof_missing', 'proof_mismatch', 'proof_spent', 'proof_expired', 'js_failed'],
+            'retry' => ['invalid_payload', 'request_conflict', 'ticket_missing', 'ticket_mismatch', 'ticket_spent', 'ticket_expired', 'js_failed'],
             default => [],
         };
         $retry = $decision === 'retry';

@@ -13,7 +13,9 @@ use Illuminate\Support\Facades\Route;
 beforeEach(function () {
     $this->freezeTime();
     $this->app->instance(HttpTransport::class, $this->http = new FakeTransport);
-    $this->script = 'script.getAttribute("data-probe-endpoint");';
+    $this->script = 'script.getAttribute("data-probe-endpoint");'
+        .'JSON.stringify({session_token:s,ticket:v.ticket,probe:p()});';
+    $this->cacheKey = 'botect:collector:at1:'.hash('sha256', config('botect.collector_url'));
     $this->http->result = new Response(200, $this->script);
     config(['botect.cache_store' => 'shared', 'cache.stores.shared' => ['driver' => 'array']]);
 });
@@ -43,11 +45,26 @@ test('collector is a public stateless route and serves the configured store unti
     expect($this->http->requests)->toHaveCount(2);
 });
 
+test('collector ignores the previous cache namespace and rejects incompatible cached and fetched scripts', function () {
+    $cache = app('cache')->store('shared');
+    $oldKey = 'botect:collector:'.hash('sha256', config('botect.collector_url'));
+    $oldScript = 'script.getAttribute("data-probe-endpoint"); /* ticket */';
+    $cache->forever($oldKey, ['body' => $this->script, 'fetched' => now()->timestamp]);
+    $cache->forever($this->cacheKey, ['body' => $oldScript, 'fetched' => now()->timestamp]);
+    $this->http->result = new Response(200, $oldScript);
+
+    $this->get(Collector::ASSET)->assertStatus(503);
+    expect($this->http->requests)->toHaveCount(1);
+    $this->http->result = new Response(200, $this->script);
+    $this->get(Collector::ASSET)->assertOk()->assertContent($this->script);
+    expect($cache->get($this->cacheKey)['body'])->toBe($this->script);
+});
+
 test('refresh failures and lock contention preserve the last good copy', function () {
     config(['botect.collector_ttl' => 10]);
     $this->get(Collector::ASSET)->assertOk();
     $this->travel(7)->days();
-    $lock = app('cache')->store('shared')->lock('botect:collector:'.hash('sha256', config('botect.collector_url')).':refresh', 15);
+    $lock = app('cache')->store('shared')->lock($this->cacheKey.':refresh', 15);
     expect($lock->get())->toBeTrue();
     $this->get(Collector::ASSET)->assertOk()->assertContent($this->script);
     expect($this->http->requests)->toHaveCount(1);
@@ -68,9 +85,9 @@ test('collector rejects invalid upstream responses without caching errors', func
     $this->http->result = match ($failure) {
         'timeout' => new RuntimeException('timeout'),
         'status' => new Response(302, $this->script),
-        'html' => new Response(200, "\xEF\xBB\xBF  <html>data-probe-endpoint</html>"),
+        'html' => new Response(200, "\xEF\xBB\xBF  <html>{$this->script}</html>"),
         'oversized' => new Response(200, $this->script.str_repeat(' ', 262144)),
-        'missing marker' => new Response(200, 'console.log("old");'),
+        'missing marker' => new Response(200, str_replace('data-probe-endpoint', '', $this->script)),
     };
     $response = $this->get(Collector::ASSET)->assertStatus(503)->assertContent('')->assertHeaderMissing('Set-Cookie');
     expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();

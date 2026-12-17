@@ -264,7 +264,9 @@ independently of server ingest. Rebuild cached routes after changing `botect.pro
 (`BOTECT_PROBE_PATH`) or `botect.collector_path` (`BOTECT_COLLECTOR_PATH`).
 
 Fetch `/browser-session` with same-origin cookies and `cache: 'no-store'`. Check for HTTP 200
-and keep its JSON in memory. Before inserting the collector, set the bootstrap on a fresh script.
+and keep the returned `session_token` and `ticket` in memory. Collector 1.8.0 sends both fields
+alongside `probe` to the local probe endpoint. Use the matching botect-web release.
+Before inserting the collector, set the bootstrap on a fresh script.
 
 ```js
 async function startCollector(bootstrap) {
@@ -284,10 +286,10 @@ async function startCollector(bootstrap) {
 }
 ```
 
-Send the resolved token in `X-Botect-Session` and the matching proof in `X-Botect-Proof`.
+Send the resolved token in `X-Botect-Session` and the matching ticket in `X-Botect-Ticket`.
 On load or readiness failure or a pending response, offer one tap to fetch fresh bootstrap
 and await `window.Botect.ready(fresh)` (load the script if missing), then show an actionable
-error if that fails. Proofs last 60 seconds and authorize one logical request. Deduplicate
+error if that fails. Tickets last 60 seconds and authorize one logical request. Deduplicate
 the paid operation in your application. Each admission call generates a fresh request ID.
 
 `botect.protected_routes.action` (`BOTECT_PROTECT_ACTION`) defaults to `observe`. The guard
@@ -304,7 +306,7 @@ The result exposes `decision` (`admit`, `deny`, `retry`, `unavailable`), `reason
 and `requestId`. Decisions are uncached. Only timeouts and transport failures trigger one retry
 with the same body and request ID. `botect.admission_timeout_ms` (`BOTECT_ADMISSION_TIMEOUT_MS`)
 defaults to 350 ms per attempt, independently of verdicts.
-In plain PHP supply the signed `cookie`, `proof`, trusted `client_ip` (`ClientIp`) and server
+In plain PHP supply the signed `cookie`, `ticket`, trusted `client_ip` (`ClientIp`) and server
 `logged_in` boolean as the third argument. Custom transports need `TimeoutAwareTransport`
 to apply per-call limits.
 
