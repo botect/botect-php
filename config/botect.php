@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Botect\Collector;
 use Botect\Laravel\DefaultLoggedInResolver;
 use Botect\Laravel\DefaultVerdictHandler;
 use Botect\Support\ChallengePage;
@@ -21,6 +22,15 @@ return [
     // null: on whenever `tracking.enabled` or `enforcement.farm_signatures.enabled` is on. See above.
     'server_ingest_enabled' => $serverIngest,
     'ingest_path' => env('BOTECT_INGEST_PATH', '/_botect/events'),
+    'probe_path' => env('BOTECT_PROBE_PATH', '/_botect/probe'),
+    'collector_path' => env('BOTECT_COLLECTOR_PATH', Collector::ASSET),
+    'collector_ttl' => (int) env('BOTECT_COLLECTOR_TTL', 3600),
+    'admission_timeout_ms' => (int) env('BOTECT_ADMISSION_TIMEOUT_MS', 350),
+    'protected_routes' => [
+        'action' => env('BOTECT_PROTECT_ACTION', 'observe'),
+        'on_unavailable' => env('BOTECT_PROTECT_ON_UNAVAILABLE', 'allow'),
+        'hourly_allow_cap' => (int) env('BOTECT_PROTECT_HOURLY_ALLOW_CAP', 0),
+    ],
     // Which address to report as the visitor's with page hits and forwarded
     // events. `auto` uses the request address when it is public and otherwise
     // guesses from the headers common edges set, marking the result inferred

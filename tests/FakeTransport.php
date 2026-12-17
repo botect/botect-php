@@ -17,6 +17,8 @@ final class FakeTransport implements TimeoutAwareTransport
     /** @var list<array{method:string, url:string, headers:array<string,string>, body:?string}> */
     public array $requests = [];
 
+    public ?Throwable $firstFailure = null;
+
     public Response|Throwable $result;
 
     public function __construct()
@@ -35,6 +37,9 @@ final class FakeTransport implements TimeoutAwareTransport
     public function send(string $method, string $url, array $headers, ?string $body): Response
     {
         $this->requests[] = compact('method', 'url', 'headers', 'body');
+        if (count($this->requests) === 1 && $this->firstFailure !== null) {
+            throw $this->firstFailure;
+        }
         if ($this->result instanceof Throwable) {
             throw $this->result;
         }

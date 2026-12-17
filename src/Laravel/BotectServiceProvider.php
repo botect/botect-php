@@ -22,7 +22,10 @@ use Botect\Laravel\Commands\RefreshFarmSignaturesCommand;
 use Botect\Laravel\Contracts\ClientIpResolver;
 use Botect\Laravel\Contracts\VerdictHandler;
 use Botect\Laravel\Http\ChallengeController;
+use Botect\Laravel\Http\CollectorController;
 use Botect\Laravel\Http\IngestController;
+use Botect\Laravel\Http\VerifiedProbeController;
+use Botect\Laravel\Http\VisitorSessionCookie;
 use Botect\Laravel\Middleware\EnforceVerdict;
 use Botect\Laravel\Middleware\TrackPage;
 use Botect\Storage\FileSpool;
@@ -51,6 +54,9 @@ final class BotectServiceProvider extends ServiceProvider
             collectorUrl: $app['config']->get('botect.collector_url'),
             serverIngestEnabled: ServerIngest::enabled(),
             ingestPath: $app['config']->get('botect.ingest_path'),
+            collectorPath: $app['config']->get('botect.collector_path'),
+            probePath: $app['config']->get('botect.probe_path'),
+            admissionTimeoutMs: (int) $app['config']->get('botect.admission_timeout_ms'),
             connectTimeoutMs: (int) $app['config']->get('botect.connect_timeout_ms'),
             timeoutMs: (int) $app['config']->get('botect.timeout_ms'),
             verdictTtl: (int) $app['config']->get('botect.verdict_ttl'),
@@ -93,7 +99,18 @@ final class BotectServiceProvider extends ServiceProvider
         $this->app->singletonIf(VerdictHandler::class, fn ($app): VerdictHandler => $app->make($app['config']->get('botect.enforcement.handler')));
         $this->app->scoped(Botect::class, fn ($app): Botect => new Botect($app->make(Configuration::class), $app->make(Dispatcher::class), $app->make(VerdictCache::class), $app->make(HttpTransport::class), $app->make(FarmSignatureStore::class), static function (string $event, array $context) use ($app): void {
             $app->make(LoggerInterface::class)->info($event, $context);
-        }, $app['config']->get('botect.enforcement.address_lists.enabled') ? $app->make(AddressListStore::class) : null));
+        }, $app['config']->get('botect.enforcement.address_lists.enabled') ? $app->make(AddressListStore::class) : null,
+            admissionContext: static function () use ($app): array {
+                $request = $app['request'];
+
+                return [
+                    'token' => $request->header('X-Botect-Session'),
+                    'proof' => $request->header('X-Botect-Proof'),
+                    'cookie' => $app->make(VisitorSessionCookie::class)->read($request),
+                    'client_ip' => $app->make(ClientIpResolver::class)->resolve($request),
+                    'logged_in' => LoggedInState::of($app, $request) ?? false,
+                ];
+            }));
     }
 
     private function deferred(DeliverAction $action): DeferredDispatcher
@@ -126,6 +143,17 @@ final class BotectServiceProvider extends ServiceProvider
         if (! $this->app->routesAreCached() && ServerIngest::enabled() && config('botect.site_key')) {
             $path = $this->app->make(Configuration::class)->ingestPath;
             $router->post($path, IngestController::class)->name('botect.ingest');
+        }
+        if (! in_array(config('botect.protected_routes.action', 'observe'), ['observe', 'enforce'], true)
+            || ! in_array(config('botect.protected_routes.on_unavailable', 'allow'), ['allow', 'deny'], true)) {
+            throw new InvalidArgumentException('Invalid protected route policy.');
+        }
+        if (! $this->app->routesAreCached() && config('botect.site_key') && config('botect.private_key')) {
+            $probe = config('botect.probe_path');
+            $collector = config('botect.collector_path');
+            Configuration::validateProtectedPaths($collector, $probe, config('botect.ingest_path'), config('botect.enforcement.farm_signatures.path', '/_botect/challenge'));
+            $router->get($collector, CollectorController::class)->name('botect.collector');
+            $router->post($probe, VerifiedProbeController::class)->name('botect.probe');
         }
         // Resolve configuration at boot so invalid local actions cannot be swallowed by middleware.
         if (! in_array(config('botect.enforcement.farm_signatures.action', 'observe'), ['observe', 'challenge', 'block'], true)) {
