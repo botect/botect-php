@@ -252,9 +252,9 @@ final readonly class Botect
     }
 
     /** @param list<string> $headerNames */
-    public function recordPage(Page $page, string $method, string $path, array $headerNames = [], string $acceptLanguage = '', int $durationMs = 0, ClientIp|string|null $observedIp = null): bool
+    public function recordPage(Page $page, string $method, string $path, array $headerNames = [], string $acceptLanguage = '', int $durationMs = 0, ClientIp|string|null $observedIp = null, string $userAgent = '', ?WebBotAuthRequest $webBotAuth = null): bool
     {
-        return (new RecordPageAction($this->configuration, $this->dispatcher))->execute($page, $method, $path, $headerNames, $acceptLanguage, $durationMs, $observedIp);
+        return (new RecordPageAction($this->configuration, $this->dispatcher))->execute($page, $method, $path, $headerNames, $acceptLanguage, $durationMs, $observedIp, $userAgent, $webBotAuth);
     }
 
     /**

@@ -62,12 +62,18 @@ beforeEach(function (): void {
     sdkSeedEnforcement($this->app->make(FarmSignatureStore::class), $this->app->make(Configuration::class), sdkFarmSignatureListData(['signatures' => [HeaderSignature::hash(array_keys($this->request->headers->all()))]]));
 });
 
-test('first-visit denial reports the original GET once and never injects collector', function (string $action): void {
-    config(['botect.tracking.enabled' => true]);
+test('first-visit denial reports the original GET once and never injects collector', function (string $action, string $host): void {
+    config(['botect.tracking.enabled' => true, 'botect.web_bot_auth.hosts' => ['customer.test']]);
+    $this->request->headers->set('Host', $host);
     if ($action === 'block') {
         config(['botect.enforcement.farm_signatures.action' => 'block']);
         $this->app->forgetInstance(Configuration::class);
     }
+    $this->request->headers->add([
+        'Signature' => 'sig2=:YQ==:',
+        'Signature-Agent' => '"https://you.com"',
+        'Signature-Input' => 'sig2=("@authority" "signature-agent" "user-agent");tag="web-bot-auth"',
+    ]);
     $calls = 0;
     $this->app->instance(ClientIpResolver::class, new class($calls) implements ClientIpResolver
     {
@@ -86,6 +92,12 @@ test('first-visit denial reports the original GET once and never injects collect
         ->and($this->dispatcher->forOperation(Operation::RecordPage))->toHaveCount(1)->and($this->transport->requests)->toBe([])
         ->and($this->request->attributes->get('botect.page_reported'))->toBeTrue();
     $payload = $this->dispatcher->forOperation(Operation::RecordPage)[0]->payload;
+    if ($host === 'customer.test') {
+        expect($payload['web_bot_auth']['components'])->toBe(['user-agent' => 'Browser'])
+            ->and($payload['web_bot_auth']['authority'])->toBe('customer.test');
+    } else {
+        expect($payload)->not->toHaveKey('web_bot_auth');
+    }
     expect($payload['header_names'])->toBe(HeaderSignature::normalize(array_keys($this->request->headers->all())))
         ->and($payload['method'])->toBe('GET')->and($payload['logged_in'])->toBeFalse()->and($payload['had_session_cookie'])->toBeFalse();
     $events = array_values(array_filter($this->logger->records, fn ($record) => $record[1] === $action.'_issued'));
@@ -95,7 +107,7 @@ test('first-visit denial reports the original GET once and never injects collect
     } else {
         expect($response->getContent())->toContain('JavaScript and cookies', 'nonce=')->and($response->headers->get('Content-Security-Policy'))->toContain("connect-src 'self'");
     }
-})->with(['challenge', 'block']);
+})->with([['challenge', 'customer.test'], ['block', 'customer.test'], ['challenge', 'foreign.test']]);
 
 test('each Laravel bypass prevents crowd denial', function (string $method, array $headers, ?bool $loggedIn, bool $excluded): void {
     if ($loggedIn === null) {

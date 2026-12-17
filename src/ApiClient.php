@@ -157,6 +157,10 @@ final readonly class ApiClient
         if (! $this->configuration->serverIngestEnabled || ! in_array($operation, [Operation::RecordPage, Operation::ForwardEvents], true)) {
             throw new DeliveryException(false);
         }
+        // Associative JSON decoding in the file spool loses the empty object.
+        if ($operation === Operation::RecordPage && ($payload['web_bot_auth']['components'] ?? null) === []) {
+            $payload['web_bot_auth']['components'] = (object) [];
+        }
         $path = $operation === Operation::RecordPage ? '/server/page-hits' : '/server/events';
         $this->request('POST', $path, $payload, $idempotencyKey, true);
     }
