@@ -225,6 +225,89 @@ Both overrides are independent. If you set either, make sure a worker consumes t
 
 Laravel verdicts use your configured cache store. Web processes and queue workers must share that cache for background refreshes to be useful; set `BOTECT_CACHE_STORE` when needed.
 
+## Protected routes in Laravel
+
+For a paid operation, check for a fresh verified browser probe immediately before the work.
+Use a subscribed project with scoring enabled, both keys, synchronized clocks and HTTPS.
+Configure `botect.client_ip` for your trusted proxy on all three requests. Inferred addresses
+are rejected. Keep the bootstrap and paid routes in the same cookie encryption middleware group.
+
+```php
+use Botect\Laravel\AdmissionGuard;
+use Illuminate\Support\Facades\Route;
+
+// In routes/web.php, bypass the CDN and response caches for this endpoint.
+Route::get('/browser-session', fn (AdmissionGuard $guard) => $guard->bootstrap());
+
+// In the paid controller, after local checks and before any side effects.
+$result = app(AdmissionGuard::class)->check('lyrics');
+if (! $result->allowed) {
+    return match ($result->admission->decision) {
+        'retry' => response()->json(['reason' => 'botect_pending', 'retry_after_ms' => $result->admission->retryAfterMs], 409),
+        'deny' => response()->json(['reason' => 'botect_denied'], 403),
+        default => response()->json(['reason' => 'botect_unavailable'], 503),
+    };
+}
+```
+
+The SDK serves `GET /_botect/sdk.js` (`botect.collector`) as public, cacheable JavaScript.
+Route this path through Laravel even when your web server handles other JavaScript as static files.
+The SDK refreshes from `collector_url` on demand after `botect.collector_ttl` seconds
+(`BOTECT_COLLECTOR_TTL`, default 3600). Use a shared lock-capable `botect.cache_store`.
+During refresh or an upstream outage it serves the last good copy. Without a copy it returns
+an uncached 503 if it cannot fetch one.
+
+On protected pages replace `@botect` with `{!! \Botect\Laravel\Facades\Botect::collectorTemplate() !!}`
+and exclude cached pages from tracking. The template holds no visitor data. Ordinary events
+still go to the public ingest API. The SDK registers `POST /_botect/probe` (`botect.probe`)
+independently of server ingest. Rebuild cached routes after changing `botect.probe_path`
+(`BOTECT_PROBE_PATH`) or `botect.collector_path` (`BOTECT_COLLECTOR_PATH`).
+
+Fetch `/browser-session` with same-origin cookies and `cache: 'no-store'`. Check for HTTP 200
+and keep its JSON in memory. Before inserting the collector, set the bootstrap on a fresh script.
+
+```js
+async function startCollector(bootstrap) {
+    const template = document.getElementById('botect-collector');
+    const script = document.createElement('script');
+    for (const attr of template.content.querySelector('script').attributes) {
+        script.setAttribute(attr.name, attr.value);
+    }
+    script.dataset.bootstrap = JSON.stringify(bootstrap);
+    await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Collector load timeout')), 3000);
+        script.onload = () => { clearTimeout(timer); resolve(); };
+        script.onerror = () => { clearTimeout(timer); reject(new Error('Collector load failed')); };
+        document.head.append(script);
+    });
+    return window.Botect.ready();
+}
+```
+
+Send the resolved token in `X-Botect-Session` and the matching proof in `X-Botect-Proof`.
+On load or readiness failure or a pending response, offer one tap to fetch fresh bootstrap
+and await `window.Botect.ready(fresh)` (load the script if missing), then show an actionable
+error if that fails. Proofs last 60 seconds and authorize one logical request. Deduplicate
+the paid operation in your application. Each admission call generates a fresh request ID.
+
+`botect.protected_routes.action` (`BOTECT_PROTECT_ACTION`) defaults to `observe`. The guard
+logs `botect.admission` including the decision, request ID and `unavailable_allow`, and always
+permits the operation in observe mode. In `enforce`, missing evidence always retries.
+`on_unavailable` (`BOTECT_PROTECT_ON_UNAVAILABLE`, default `allow`) permits outages only up
+to `hourly_allow_cap` (`BOTECT_PROTECT_HOURLY_ALLOW_CAP`, default **0**) per project per UTC
+hour across routes. Set a positive cap and use a shared lock-capable `botect.cache_store`
+such as Redis. Cache or lock failure denies fallback. Set `on_unavailable` to `deny` to refuse all outages.
+
+For a raw decision, use `Botect::admit($token, 'lyrics')` via the Laravel facade.
+It reads both headers, the signed cookie, IP and login state from the current request.
+The result exposes `decision` (`admit`, `deny`, `retry`, `unavailable`), `reason`, `retryAfterMs`
+and `requestId`. Decisions are uncached. Only timeouts and transport failures trigger one retry
+with the same body and request ID. `botect.admission_timeout_ms` (`BOTECT_ADMISSION_TIMEOUT_MS`)
+defaults to 350 ms per attempt, independently of verdicts.
+In plain PHP supply the signed `cookie`, `proof`, trusted `client_ip` (`ClientIp`) and server
+`logged_in` boolean as the third argument. Custom transports need `TimeoutAwareTransport`
+to apply per-call limits.
+
 ## Reading verdicts
 
 Verdicts have three states:
@@ -450,7 +533,7 @@ Plain PHP applications can build the same integration using `page()`, `sessionCo
 
 ### Signed crawler requests
 
-SDK v0.8.0 requires botect-web `<version TBD>` for `web_bot_auth` on page hits. Deploy that release first. Older servers reject page hits containing the new field.
+SDK v0.8.0 requires botect-web v0.12.13 or later for `web_bot_auth` on page hits. Deploy that release first. Older servers reject page hits containing the new field.
 
 Laravel captures Web Bot Auth evidence for tracked HTTPS GETs and pages reported during crowd denials. Botect verifies signatures asynchronously. Verification applies to the session and can influence later verdicts. A signature never bypasses a local challenge or block.
 

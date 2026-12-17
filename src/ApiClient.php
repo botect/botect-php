@@ -10,6 +10,7 @@ use Botect\Contracts\TimeoutAwareTransport;
 use Botect\Exceptions\DeliveryException;
 use Botect\Support\AddressListFormat;
 use Botect\Support\SessionToken;
+use Exception;
 use InvalidArgumentException;
 use Throwable;
 
@@ -122,6 +123,26 @@ final readonly class ApiClient
         return $this->transport instanceof TimeoutAwareTransport;
     }
 
+    public function verifiedProbe(string $token, array $payload): bool
+    {
+        $data = $this->request('POST', '/sessions/'.SessionToken::validate($token).'/verified-probe', $payload, requireOk: true);
+
+        return $data === ['accepted' => true];
+    }
+
+    public function admission(string $token, array $payload): array
+    {
+        $timeout = $this->configuration->admissionTimeoutMs;
+        $transport = $this->transport instanceof TimeoutAwareTransport
+            ? $this->transport->withTimeouts(min($timeout, $this->configuration->connectTimeoutMs), $timeout)
+            : $this->transport;
+
+        return (new self($this->configuration, $transport))->request(
+            'POST', '/sessions/'.SessionToken::validate($token).'/admission', $payload,
+            requireOk: true, retryTransport: true,
+        );
+    }
+
     public function loggedIn(string $sessionToken): void
     {
         $data = $this->request('POST', '/sessions/'.SessionToken::validate($sessionToken).'/logged-in');
@@ -147,8 +168,15 @@ final readonly class ApiClient
     /** @param array<string, mixed>|null $payload
      * @return array<string, mixed>
      */
-    private function request(string $method, string $path, ?array $payload = null, ?string $idempotencyKey = null, bool $emptyResponseAllowed = false): array
-    {
+    private function request(
+        string $method,
+        string $path,
+        ?array $payload = null,
+        ?string $idempotencyKey = null,
+        bool $emptyResponseAllowed = false,
+        bool $requireOk = false,
+        bool $retryTransport = false,
+    ): array {
         if ($this->configuration->privateKey === null) {
             throw new DeliveryException(false);
         }
@@ -160,13 +188,24 @@ final readonly class ApiClient
             $headers['Idempotency-Key'] = $idempotencyKey;
         }
         try {
-            $response = $this->transport->send($method, rtrim($this->configuration->apiUrl, '/').$path, $headers, $payload === null ? null : json_encode($payload, JSON_THROW_ON_ERROR));
+            $url = rtrim($this->configuration->apiUrl, '/').$path;
+            $body = $payload === null ? null : json_encode($payload, JSON_THROW_ON_ERROR);
+            try {
+                $response = $this->transport->send($method, $url, $headers, $body);
+            } catch (Exception $exception) {
+                if (! $retryTransport
+                    || ($exception instanceof DeliveryException && (! $exception->retryable || $exception->status !== 0))
+                ) {
+                    throw $exception;
+                }
+                $response = $this->transport->send($method, $url, $headers, $body);
+            }
         } catch (DeliveryException $exception) {
             throw $exception;
         } catch (Throwable $exception) {
             throw new DeliveryException(true, previous: $exception);
         }
-        if ($response->status < 200 || $response->status >= 300) {
+        if (($requireOk && $response->status !== 200) || $response->status < 200 || $response->status >= 300) {
             $retryable = $response->status >= 500 || in_array($response->status, [408, 425, 429], true)
                 || ($response->status === 404 && str_ends_with($path, '/logged-in'));
             $fields = [];

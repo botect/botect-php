@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Botect;
 
+use Botect\Actions\AdmitAction;
 use Botect\Actions\AssertLoggedInAction;
 use Botect\Actions\DeliverAction;
 use Botect\Actions\ForwardEventsAction;
@@ -44,7 +45,7 @@ final readonly class Botect
     private RefreshFarmSignaturesAction $challengeRefresh;
 
     public function __construct(public Configuration $configuration, private Dispatcher $dispatcher, private VerdictCache $cache, private HttpTransport $transport,
-        ?FarmSignatureStore $farmSignatureStore = null, private ?\Closure $challengeLogger = null, ?AddressListStore $addressListStore = null)
+        ?FarmSignatureStore $farmSignatureStore = null, private ?\Closure $challengeLogger = null, ?AddressListStore $addressListStore = null, private ?\Closure $admissionContext = null)
     {
         $this->addressStore = $addressListStore ?? new MemoryAddressListStore;
         $this->farmSignatureStore = $farmSignatureStore ?? new MemoryFarmSignatureStore;
@@ -77,6 +78,25 @@ final readonly class Botect
         }
 
         return new self($configuration, $dispatcher, $cache, $transport, $farmSignatureStore, $challengeLogger, $addressListStore);
+    }
+
+    /** Laravel resolves these fields from the current request, ignoring supplied overrides.
+     * @param  array{cookie?:string,proof?:string,client_ip?:ClientIp,logged_in?:bool}  $context
+     */
+    public function admit(string $token, string $route, array $context = []): Admission
+    {
+        try {
+            if ($this->admissionContext !== null) {
+                $context = ($this->admissionContext)();
+                if (($context['token'] ?? null) !== $token) {
+                    return Admission::retry();
+                }
+            }
+
+            return (new AdmitAction($this->configuration, new ApiClient($this->configuration, $this->transport)))->execute($token, $route, $context);
+        } catch (Throwable) {
+            return Admission::retry();
+        }
     }
 
     public function matchAddressList(?ClientIp $clientIp, ?bool $loggedIn): AddressListDecision
@@ -252,6 +272,11 @@ final readonly class Botect
     public function forwardEvents(string $pageToken, array $body, ?string $idempotencyKey = null, ?string $sessionCookie = null, ClientIp|string|null $observedIp = null, ?DateTimeImmutable $relayedAt = null): bool
     {
         return (new ForwardEventsAction($this->configuration, $this->dispatcher, new PageTokens($this->configuration)))->execute($pageToken, $body, $idempotencyKey, $sessionCookie, $observedIp, $relayedAt);
+    }
+
+    public function collectorTemplate(?string $cspNonce = null): string
+    {
+        return (new Collector($this->configuration))->template($cspNonce);
     }
 
     public function collector(?Page $page = null, ?string $cspNonce = null): string
