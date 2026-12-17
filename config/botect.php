@@ -12,7 +12,14 @@ use Botect\Support\ChallengePage;
 $serverIngest = env('BOTECT_SERVER_INGEST_ENABLED', '');
 $serverIngest = $serverIngest === '' ? null : filter_var($serverIngest, FILTER_VALIDATE_BOOLEAN);
 
+// Only an absent variable selects app.url. Laravel also parses explicit null and boolean values.
+$signedHosts = env('BOTECT_SIGNED_HOSTS', new stdClass);
+
 return [
+    'web_bot_auth' => [
+        // Comma-separated hostnames, e.g. example.com,www.example.com. An empty list disables forwarding.
+        'hosts' => $signedHosts instanceof stdClass ? null : (is_string($signedHosts) ? explode(',', $signedHosts) : []),
+    ],
     'site_key' => env('BOTECT_SITE_KEY', ''),
     'private_key' => env('BOTECT_PRIVATE_KEY'),
     'api_url' => env('BOTECT_API_URL', 'https://api.botect.ai/v1'),

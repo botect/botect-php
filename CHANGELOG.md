@@ -7,6 +7,7 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 ### Added
 
 - **Signed crawler evidence.** Laravel forwards supported Web Bot Auth evidence on HTTPS GET page reports, including crowd denials. Plain PHP callers can pass the result of `WebBotAuthRequest::capture()` as the optional `webBotAuth` argument to `recordPage()`. Browser events and local enforcement are unchanged.
+- Laravel limits signed crawler evidence to the APP_URL host by default. Override it with `BOTECT_SIGNED_HOSTS` or pass `allowedHosts` to `WebBotAuthRequest::capture()` in plain PHP.
 
 ### Upgrading
 

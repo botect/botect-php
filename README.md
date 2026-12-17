@@ -452,15 +452,24 @@ Plain PHP applications can build the same integration using `page()`, `sessionCo
 
 SDK v0.8.0 requires botect-web `<version TBD>` for `web_bot_auth` on page hits. Deploy that release first. Older servers reject page hits containing the new field.
 
-Laravel captures Web Bot Auth evidence automatically for tracked HTTPS GETs and for pages reported during crowd denials. Configure trusted proxies so Laravel sees the original HTTPS scheme, host and port. Botect verifies the evidence asynchronously. A signature grants no bypass for a challenge or block.
+Laravel captures Web Bot Auth evidence for tracked HTTPS GETs and pages reported during crowd denials. Botect verifies signatures asynchronously. Verification applies to the session and can influence later verdicts. A signature never bypasses a local challenge or block.
+
+A valid signature for another site could be relayed to an origin that accepts arbitrary Host headers. Cloudflare protection depends on routing and origin isolation. Configure trusted proxies to overwrite the forwarded host, scheme and port with the original request values.
+
+By default Laravel forwards evidence only for the exact hostname of `config('app.url')` (normally `APP_URL`). A missing or invalid HTTP(S) URL or the default `http://localhost` disables forwarding, even in production. Ordinary page reports continue.
+
+For multiple domains, set `BOTECT_SIGNED_HOSTS=example.com,www.example.com,example.org` or supply a list in `botect.web_bot_auth.hosts`. This replaces the default. List the apex and www separately. Use ASCII hostnames without schemes or ports and punycode for internationalized names. Matching ignores case and one final dot. An empty list or any invalid entry disables forwarding. Rebuild cached configuration with `php artisan config:cache` after changes. Changes affect new captures only. Queued and spooled reports retain their original evidence.
+
+Every allowed host and port must be under the same trusted control. Ports cannot be restricted. `*.example.com` includes nested subdomains but excludes `example.com`. Never use a wildcard that includes tenant-controlled or delegated subdomains.
 
 The signature must cover `@authority` and `signature-agent`. It can also cover `@method`, `@scheme`, `user-agent`, `accept`, `accept-language` and `accept-encoding`. The page report includes the three signature fields, the effective authority and exact values of the additional headers covered. Signatures requiring paths, queries, cookies, credentials or other fields are skipped. Missing, ambiguous or oversized evidence leaves ordinary tracking intact. Keep queues and spool files private because they can temporarily hold these values. Browser events carry no signing evidence.
 
-In plain PHP, capture the original headers before application code changes them. Use the effective scheme and authority from trusted server configuration or proxy handling. Supply header values as strings or lists of strings, preserving duplicates.
+In plain PHP, capture the original headers before application code changes them. Use the effective scheme and authority from trusted server configuration or proxy handling. Pass your canonical hosts as `allowedHosts`. Omitting it or passing `null` leaves host validation entirely to you. Never trust the Host header blindly. Supply header values as strings or lists of strings, preserving duplicates.
 
 ```php
 $evidence = \Botect\WebBotAuthRequest::capture(
     $method, $scheme, $authority, $headers,
+    allowedHosts: ['example.com', 'www.example.com'],
 );
 $botect->recordPage($page, $method, $path, array_keys($headers), webBotAuth: $evidence);
 ```

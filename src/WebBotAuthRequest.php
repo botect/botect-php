@@ -15,12 +15,16 @@ final readonly class WebBotAuthRequest
      * Supply the trusted effective authority and original request headers.
      *
      * @param  array<string, string|list<string>>  $headers
+     * @param  list<string>|null  $allowedHosts  Null leaves host trust to the caller.
      */
-    public static function capture(string $method, string $scheme, string $authority, array $headers): ?self
+    public static function capture(string $method, string $scheme, string $authority, array $headers, ?array $allowedHosts = null): ?self
     {
         $payload = WebBotAuthHeaders::extract($method, $scheme, $authority, $headers);
+        if ($payload === null || ($allowedHosts !== null && ! WebBotAuthHeaders::hostAllowed($payload['authority'], $allowedHosts))) {
+            return null;
+        }
 
-        return $payload === null ? null : new self($payload);
+        return new self($payload);
     }
 
     /** @return array<string, mixed> */

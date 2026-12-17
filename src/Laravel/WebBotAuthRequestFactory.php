@@ -18,9 +18,26 @@ final class WebBotAuthRequestFactory
                 return null;
             }
 
-            return WebBotAuthRequest::capture($request->method(), $request->getScheme(), $request->getHttpHost(), $request->headers->all());
+            return WebBotAuthRequest::capture($request->method(), $request->getScheme(), $request->getHttpHost(), $request->headers->all(), self::allowedHosts());
         } catch (Throwable) {
             return null;
         }
+    }
+
+    /** @return list<string> */
+    private static function allowedHosts(): array
+    {
+        $hosts = config('botect.web_bot_auth.hosts');
+        if ($hosts !== null) {
+            return is_array($hosts) ? $hosts : [];
+        }
+
+        $url = config('app.url');
+        if (! is_string($url) || ! preg_match('~^https?://~i', $url) || ! filter_var($url, FILTER_VALIDATE_URL)) {
+            return [];
+        }
+        $host = parse_url($url, PHP_URL_HOST);
+
+        return is_string($host) ? [$host] : [];
     }
 }

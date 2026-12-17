@@ -22,6 +22,7 @@ use Botect\Laravel\LoggedInResolverFactory;
 use Botect\Laravel\LoggedInState;
 use Botect\Laravel\Middleware\TrackPage;
 use Botect\Laravel\QueueDispatcher;
+use Botect\Laravel\WebBotAuthRequestFactory;
 use Botect\Operation;
 use Botect\Testing\FakeDispatcher;
 use Botect\Tests\FakeLogger;
@@ -1000,7 +1001,7 @@ function createBotectTestQueue(): void
 }
 
 test('signed tracking captures original fields once and binds the rendered event without evidence', function (): void {
-    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
+    config(['botect.web_bot_auth.hosts' => ['site.test'], 'botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
     Route::post('/collect', IngestController::class);
     Route::get('/signed', function (Request $request) {
         $request->headers->set('Accept-Language', 'changed');
@@ -1032,8 +1033,8 @@ test('signed tracking captures original fields once and binds the rendered event
         ->and(json_encode($event))->not->toContain('web_bot_auth', 'sig2');
 });
 
-test('signed tracking uses the original HTTPS authority behind a trusted proxy', function (string $port, string $authority): void {
-    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
+test('signed tracking uses the original HTTPS authority behind a trusted proxy', function (string $port, ?string $authority, string $internal, string $forwarded, string $remote): void {
+    config(['botect.web_bot_auth.hosts' => ['site.test'], 'botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
     Route::get('/signed', fn () => response('<html><head></head></html>'))->middleware('botect.track');
     $proxies = Request::getTrustedProxies();
     $headers = Request::getTrustedHeaderSet();
@@ -1041,9 +1042,9 @@ test('signed tracking uses the original HTTPS authority behind a trusted proxy',
     try {
         $this->withoutMiddleware(TrustProxies::class);
         Request::setTrustedProxies(['10.0.0.2'], Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_HOST | Request::HEADER_X_FORWARDED_PORT);
-        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.2'])->get('http://internal.test:8080/signed', [
+        $this->withServerVariables(['REMOTE_ADDR' => $remote])->get(($remote === '10.0.0.2' ? 'http' : 'https')."://{$internal}/signed", [
             'X-Forwarded-Proto' => 'https',
-            'X-Forwarded-Host' => 'site.test',
+            'X-Forwarded-Host' => $forwarded,
             'X-Forwarded-Port' => $port,
             'Signature' => 'sig2=:YQ==:',
             'Signature-Agent' => '"https://you.com"',
@@ -1051,15 +1052,24 @@ test('signed tracking uses the original HTTPS authority behind a trusted proxy',
         ])->assertOk();
 
         $pages = $this->dispatcher->forOperation(Operation::RecordPage);
-        expect($pages)->toHaveCount(1)
-            ->and($pages[0]->payload['web_bot_auth']['authority'])->toBe($authority);
+        expect($pages)->toHaveCount(1);
+        if ($authority === null) {
+            expect($pages[0]->payload)->not->toHaveKey('web_bot_auth');
+        } else {
+            expect($pages[0]->payload['web_bot_auth']['authority'])->toBe($authority);
+        }
     } finally {
         Request::setTrustedProxies($proxies, $headers);
     }
-})->with([['443', 'site.test'], ['8443', 'site.test:8443']]);
+})->with([
+    ['443', 'site.test', 'internal.test:8080', 'site.test', '10.0.0.2'],
+    ['8443', 'site.test:8443', 'internal.test:8080', 'site.test', '10.0.0.2'],
+    ['443', null, 'site.test', 'foreign.test', '10.0.0.2'],
+    ['8443', 'site.test', 'site.test', 'foreign.test', '10.0.0.3'],
+]);
 
-test('database queue worker transmits signed page components as a JSON object', function (bool $extra): void {
-    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
+test('database queue worker transmits signed page components as a JSON object', function (bool $extra, string $host): void {
+    config(['botect.web_bot_auth.hosts' => ['site.test'], 'botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
     createBotectTestQueue();
     $this->app->instance(Dispatcher::class, $this->app->make(QueueDispatcher::class));
     $this->transport->result = new Response(204, '');
@@ -1070,20 +1080,27 @@ test('database queue worker transmits signed page components as a JSON object', 
         'Signature-Input' => 'sig2=("@authority" "signature-agent"'.($extra ? ' "accept"' : '').');tag="web-bot-auth"',
         'Accept' => 'text/html',
     ];
-    $this->get('https://site.test/queued', $headers)->assertOk();
+    $this->get("https://{$host}/queued", $headers)->assertOk();
     expect(DB::table('jobs')->count())->toBe(1)->and($this->transport->requests)->toBe([]);
+    config(['botect.web_bot_auth.hosts' => ['foreign.test']]);
     $this->artisan('queue:work', ['--once' => true, '--sleep' => 0])->assertSuccessful();
-    $auth = json_decode($this->transport->requests[0]['body'], false, 32, JSON_THROW_ON_ERROR)->web_bot_auth;
+    $body = json_decode($this->transport->requests[0]['body'], false, 32, JSON_THROW_ON_ERROR);
+    if ($host === 'foreign.test') {
+        expect($body->method)->toBe('GET')->and(property_exists($body, 'web_bot_auth'))->toBeFalse();
+
+        return;
+    }
+    $auth = $body->web_bot_auth;
     expect($auth->components)->toBeInstanceOf(stdClass::class)
         ->and((array) $auth->components)->toBe($extra ? ['accept' => 'text/html'] : [])
         ->and($auth->signature_input)->toBe($headers['Signature-Input'])
         ->and($auth->signature)->toBe($headers['Signature'])
         ->and($auth->signature_agent)->toBe($headers['Signature-Agent'])
         ->and($auth->authority)->toBe('site.test');
-})->with([true, false]);
+})->with([[true, 'site.test'], [false, 'site.test'], [false, 'foreign.test']]);
 
 test('malformed or ambiguous evidence still delivers the ordinary tracked page', function (string $input): void {
-    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
+    config(['botect.web_bot_auth.hosts' => ['site.test'], 'botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true]);
     $request = Request::create('https://site.test/page');
     $request->headers->add([
         'Signature' => 'sig2=:YQ==:',
@@ -1098,3 +1115,62 @@ test('malformed or ambiguous evidence still delivers the ordinary tracked page',
         ->and($pages[0]->payload)->not->toHaveKey('web_bot_auth')
         ->and(json_encode($pages[0]->payload))->not->toContain('sig2', 'private');
 })->with(['sig2=(', 'sig2=("@authority" "signature-agent" "accept");tag="web-bot-auth"', 'sig2=("@authority" "signature-agent" "authorization");tag="web-bot-auth"']);
+
+test('signed page defaults to the current absolute application URL host only', function (mixed $url, string $host, bool $allowed): void {
+    config(['botect.server_ingest_enabled' => true, 'botect.tracking.enabled' => true, 'app.url' => $url]);
+    Route::get('/signed', fn () => response('<html><head></head></html>'))->middleware('botect.track');
+    $this->get("https://{$host}/signed", [
+        'Signature' => 'sig2=:YQ==:',
+        'Signature-Agent' => '"https://you.com"',
+        'Signature-Input' => 'sig2=("@authority" "signature-agent");tag="web-bot-auth"',
+    ])->assertOk();
+
+    $pages = $this->dispatcher->forOperation(Operation::RecordPage);
+    expect($pages)->toHaveCount(1);
+    if ($allowed) {
+        expect($pages[0]->payload['web_bot_auth']['authority'])->toBe($host);
+    } else {
+        expect($pages[0]->payload)->not->toHaveKey('web_bot_auth');
+    }
+})->with([
+    ['http://SITE.test:8080/base', 'site.test:8443', true],
+    ['https://site.test', 'foreign.test', false],
+    ['https://site.test', 'www.site.test', false],
+    [null, 'site.test', false],
+    ['', 'site.test', false],
+    ['//site.test', 'site.test', false],
+    ['ftp://site.test', 'site.test', false],
+    ['http://localhost', 'localhost', false],
+    ['https://LOCALHOST.:8443', 'localhost.', false],
+]);
+
+test('explicit signed host settings replace app.url even when invalid', function (string $setting, string $host, bool $allowed): void {
+    $previous = $_ENV['BOTECT_SIGNED_HOSTS'] ?? null;
+    try {
+        $_ENV['BOTECT_SIGNED_HOSTS'] = $setting;
+        $settings = require __DIR__.'/../../config/botect.php';
+    } finally {
+        if ($previous === null) {
+            unset($_ENV['BOTECT_SIGNED_HOSTS']);
+        } else {
+            $_ENV['BOTECT_SIGNED_HOSTS'] = $previous;
+        }
+    }
+    config(['app.url' => 'https://site.test', 'botect.web_bot_auth' => $settings['web_bot_auth']]);
+    $request = Request::create("https://{$host}/signed");
+    $request->headers->add([
+        'Signature' => 'sig2=:YQ==:',
+        'Signature-Agent' => '"https://you.com"',
+        'Signature-Input' => 'sig2=("@authority" "signature-agent");tag="web-bot-auth"',
+    ]);
+    expect(WebBotAuthRequestFactory::capture($request) !== null)->toBe($allowed);
+})->with([
+    ['a.test, b.test', 'a.test', true],
+    ['a.test, b.test', 'b.test', true],
+    ['a.test, b.test', 'site.test', false],
+    ['', 'site.test', false],
+    ['(null)', 'site.test', false],
+    ['true', 'site.test', false],
+    ['site.test,', 'site.test', false],
+    ['site.test,bad:443', 'site.test', false],
+]);

@@ -68,6 +68,45 @@ final class WebBotAuthHeaders
         }
     }
 
+    /** @param  list<string>  $allowedHosts */
+    public static function hostAllowed(string $authority, array $allowedHosts): bool
+    {
+        $host = self::hostname(explode(':', $authority, 2)[0]);
+        if ($host === null || ! array_is_list($allowedHosts)) {
+            return false;
+        }
+
+        $matched = false;
+        foreach ($allowedHosts as $entry) {
+            if (! is_string($entry)) {
+                return false;
+            }
+            $entry = trim($entry, " \t\n\r\v\f");
+            $wildcard = str_starts_with($entry, '*.');
+            $name = self::hostname($wildcard ? substr($entry, 2) : $entry);
+            if ($name === null || ($wildcard && ! str_contains($name, '.'))) {
+                return false;
+            }
+            // Validate the entire list even after a match.
+            if ($wildcard ? str_ends_with($host, '.'.$name) : $host === $name) {
+                $matched = true;
+            }
+        }
+
+        return $matched;
+    }
+
+    private static function hostname(string $value): ?string
+    {
+        $name = strtolower(str_ends_with($value, '.') ? substr($value, 0, -1) : $value);
+        if ($name === 'localhost' || str_ends_with($name, '.') || ! preg_match('/^[a-z0-9.-]+$/D', $name)
+            || ! filter_var($name, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+            return null;
+        }
+
+        return $name;
+    }
+
     private static function field(mixed $value, int $limit, bool $allowEmpty = false): string
     {
         if (is_array($value) && count($value) === 1) {

@@ -98,3 +98,30 @@ test('enforces both individual byte ceilings and the encoded JSON ceiling', func
     $headers['user-agent'] .= 'x';
     expect($capture($headers))->toBeNull();
 });
+
+test('optional host filtering compares normalized names without rewriting evidence', function (string $authority, ?array $hosts, ?string $expected): void {
+    $request = WebBotAuthRequest::capture('GET', 'https', $authority, webBotHeaders(), allowedHosts: $hosts);
+    expect($request?->toPayload()['authority'])->toBe($expected);
+})->with([
+    ['other.test', null, 'other.test'],
+    ['other.test', [], null],
+    ['x.com', ['*.com'], null],
+    ['x.co', ['*.co.'], null],
+    ['intranet', ['intranet'], 'intranet'],
+    ['x.com', ['com'], null],
+    ['WWW.Example.com.:8443', [' www.EXAMPLE.com '], 'www.example.com.:8443'],
+    ['example.com:443', ['Example.COM.'], 'example.com'],
+    ['www.example.com', ['*.example.com'], 'www.example.com'],
+    ['a.b.example.com.', ['*.EXAMPLE.com.'], 'a.b.example.com.'],
+    ['example.com', ['*.example.com'], null],
+    ['evilexample.com', ['*.example.com'], null],
+    ['example.com..', ['example.com'], null],
+    ['xn--bcher-kva.test', ['XN--BCHER-KVA.test'], 'xn--bcher-kva.test'],
+    ['bücher.test', ['xn--bcher-kva.test'], null],
+    ['localhost', ['localhost'], null],
+    ['LOCALHOST.:8443', ['localhost.'], null],
+]);
+
+test('any malformed host entry rejects the entire list even after a match', function (mixed $entry): void {
+    expect(WebBotAuthRequest::capture('GET', 'https', 'site.test', webBotHeaders(), ['site.test', $entry]))->toBeNull();
+})->with(['', ' ', null, false, 123, 'bücher.test', 'site.test..', 'a..test', 'https://site.test', 'site.test:443', '*', '*.', '*.com', '*site.test', '*.*.test', 'a.*.test', '*.localhost.', 'bad_name.test']);
