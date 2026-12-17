@@ -4,6 +4,10 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+### Added
+
+- Protected route admission with signed 60-second proofs, a cacheable first-party collector route with stale-on-error refresh, synchronous probe registration and a Laravel controller guard with observation and capped outage handling. Admission retries once on timeout or transport failure with the same request ID and a default timeout of 350 ms per attempt.
+
 ## v0.6.0 — 2026-12-06
 
 ### Changed

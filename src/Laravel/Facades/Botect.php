@@ -21,6 +21,8 @@ use Illuminate\Support\Facades\Facade;
  * @method static \Botect\FarmSignatureDecision matchFarmSignature(string $method, array $headerNames, ?\Botect\ClientIp $clientIp, ?bool $loggedIn, string $userAgent, bool $htmlNavigation, bool $excluded = false)
  * @method static bool loggedIn(string $sessionToken)
  * @method static \Botect\Page page(?string $sessionCookie = null, ?bool $loggedIn = null)
+ * @method static \Botect\Admission admit(string $token, string $route, array $context = [])
+ * @method static string collectorTemplate(?string $cspNonce = null)
  * @method static string collector(?\Botect\Page $page = null, ?string $cspNonce = null)
  * @method static ?string sessionToken(string $cookie)
  *

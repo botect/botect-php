@@ -28,6 +28,9 @@ final readonly class Configuration
         public int $clearanceSeconds = 1800,
         public bool $addressListsEnabled = false,
         public string $addressListBlockAction = 'block',
+        public int $admissionTimeoutMs = 350,
+        public string $probePath = '/_botect/probe',
+        public string $collectorPath = Collector::ASSET,
     ) {
         if (! in_array($addressListBlockAction, ['block', 'challenge'], true) || ($addressListsEnabled && $privateKey === null)) {
             throw new InvalidArgumentException('Invalid address-list block action or missing private key.');
@@ -51,6 +54,10 @@ final readonly class Configuration
         if (! preg_match('~^/(?!/)[a-zA-Z0-9/_-]+$~D', $ingestPath)) {
             throw new InvalidArgumentException('The ingest path must be a local absolute path.');
         }
+        self::validateProtectedPaths($collectorPath, $probePath, $ingestPath, $challengePath);
+        if ($admissionTimeoutMs < 1 || $admissionTimeoutMs > 10000) {
+            throw new InvalidArgumentException('Invalid admission timeout.');
+        }
         if ($connectTimeoutMs < 1 || $timeoutMs < $connectTimeoutMs || $timeoutMs > 10000 || $deliveryConnectTimeoutMs < 1 || $deliveryTimeoutMs < $deliveryConnectTimeoutMs || $deliveryTimeoutMs > 10000 || $verdictTtl < 1 || $verdictTtl > 60 || $pageTokenTtl < 60 || $pageTokenTtl > 3600 || $maxBodyBytes < 1024 || $maxBodyBytes > 1048576) {
             throw new InvalidArgumentException('Invalid SDK timeout, lifetime, or payload limit.');
         }
@@ -59,10 +66,22 @@ final readonly class Configuration
         }
     }
 
+    public static function validateProtectedPaths(string $collectorPath, string $probePath, string $ingestPath, string $challengePath): void
+    {
+        if (! preg_match('~^/(?!/)[a-zA-Z0-9/_-]+$~D', $probePath)
+            || in_array(rtrim($probePath, '/'), ['', rtrim($ingestPath, '/'), rtrim($challengePath, '/')], true)) {
+            throw new InvalidArgumentException('The probe path must be a distinct local absolute path.');
+        }
+        if (! preg_match('~^/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$~D', $collectorPath)
+            || in_array($collectorPath, [rtrim($probePath, '/'), rtrim($ingestPath, '/'), rtrim($challengePath, '/')], true)) {
+            throw new InvalidArgumentException('The collector path must be a distinct local absolute path.');
+        }
+    }
+
     /** The same configuration with different HTTP limits, validated again. */
     public function withTimeouts(int $connectTimeoutMs, int $timeoutMs): self
     {
-        return new self($this->siteKey, $this->privateKey, $this->apiUrl, $this->collectorUrl, $this->serverIngestEnabled, $this->ingestPath, $connectTimeoutMs, $timeoutMs, $this->verdictTtl, $this->pageTokenTtl, $this->maxBodyBytes, $this->deliveryConnectTimeoutMs, $this->deliveryTimeoutMs, $this->farmSignaturesEnabled, $this->farmSignatureAction, $this->challengePath, $this->clearanceSeconds, $this->addressListsEnabled, $this->addressListBlockAction);
+        return new self($this->siteKey, $this->privateKey, $this->apiUrl, $this->collectorUrl, $this->serverIngestEnabled, $this->ingestPath, $connectTimeoutMs, $timeoutMs, $this->verdictTtl, $this->pageTokenTtl, $this->maxBodyBytes, $this->deliveryConnectTimeoutMs, $this->deliveryTimeoutMs, $this->farmSignaturesEnabled, $this->farmSignatureAction, $this->challengePath, $this->clearanceSeconds, $this->addressListsEnabled, $this->addressListBlockAction, $this->admissionTimeoutMs, $this->probePath, $this->collectorPath);
     }
 
     public function enforcementScope(): string
