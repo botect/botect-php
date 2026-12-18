@@ -549,7 +549,7 @@ Every allowed host and port must be under the same trusted control. Ports cannot
 
 The signature must cover `@authority` and `signature-agent`. It can also cover `@method`, `@scheme`, `user-agent`, `accept`, `accept-language` and `accept-encoding`. The page report includes the three signature fields, the effective authority and exact values of the additional headers covered. Signatures requiring paths, queries, cookies, credentials or other fields are skipped. Missing, ambiguous or oversized evidence leaves ordinary tracking intact. Keep queues and spool files private because they can temporarily hold these values. Browser events carry no signing evidence.
 
-In plain PHP, capture the original headers before application code changes them. Use the effective scheme and authority from trusted server configuration or proxy handling. Pass your canonical hosts as `allowedHosts`. Omitting it or passing `null` leaves host validation entirely to you. Never trust the Host header blindly. Supply header values as strings or lists of strings, preserving duplicates.
+In plain PHP, capture the original headers before application code changes them. Use the effective scheme and authority from trusted server configuration or proxy handling. Pass your canonical hosts as `allowedHosts`: without it, or with `null` or an empty list, nothing is forwarded and the page is recorded as usual. Never trust the Host header blindly. Supply header values as strings or lists of strings, preserving duplicates.
 
 ```php
 $evidence = \Botect\WebBotAuthRequest::capture(
