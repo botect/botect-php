@@ -21,7 +21,7 @@ test('keeps exact fields and only explicitly covered values for either agent for
     $request = WebBotAuthRequest::capture('GET', 'https', 'WWW.Example.COM:8443', [
         ...$headers, ...array_change_key_case($extra, CASE_UPPER),
         'Authorization' => 'private', 'Cookie' => 'private', 'X-Foo' => 'private',
-    ]);
+    ], ['www.example.com']);
     expect($request?->toPayload())->toBe([
         'signature' => $headers['Signature'],
         'signature_input' => $headers['Signature-Input'],
@@ -39,11 +39,11 @@ test('rejects unsupported, missing, repeated or ambiguous coverage', function (s
     expect(WebBotAuthRequest::capture('GET', 'https', 'example.com', webBotHeaders($extra) + [
         'cookie' => 'private', 'authorization' => 'private', 'accept' => ['a', 'b'],
         'User-Agent' => 'one', 'user-agent' => 'two',
-    ]))->toBeNull();
+    ], ['example.com']))->toBeNull();
 })->with([' "@path"', ' "@query"', ' "@query-param"', ' "@target-uri"', ' "@request-target"', ' "cookie"', ' "authorization"', ' "x-other"', ' "@authority"', ' "signature-agent"', ' "accept"', ' "user-agent"', ' "accept-language"', ';key="sig2"', ';sf', '"@method"']);
 
 test('requires HTTPS GET and an unambiguous effective authority', function (string $method, string $scheme, string $host): void {
-    expect(WebBotAuthRequest::capture($method, $scheme, $host, webBotHeaders()))->toBeNull();
+    expect(WebBotAuthRequest::capture($method, $scheme, $host, webBotHeaders(), ['site.test']))->toBeNull();
 })->with([
     ['POST', 'https', 'site.test'], ['GET', 'http', 'site.test'], ['GET', 'https', 'user@site.test'],
     ['GET', 'https', 'site.test:0'], ['GET', 'https', 'site.test:65536'], ['GET', 'https', 'site.test/path'],
@@ -53,7 +53,7 @@ test('requires HTTPS GET and an unambiguous effective authority', function (stri
 test('rejects malformed structured fields and duplicate physical headers', function (string $name, mixed $value): void {
     $headers = webBotHeaders();
     $headers[$name] = $value;
-    expect(WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers))->toBeNull();
+    expect(WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers, ['site.test']))->toBeNull();
 })->with([
     ['Signature', ''], ['Signature-Input', " \t"], ['Signature-Agent', ' '],
     ['Signature', null], ['Signature-Input', null], ['Signature-Agent', null],
@@ -77,11 +77,11 @@ test('preserves empty and whitespace-only covered fields', function (string $val
     $headers += $components;
     $headers['accept'] = [$value];
 
-    expect(WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers)?->toPayload()['components'])->toBe($components);
+    expect(WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers, ['site.test'])?->toPayload()['components'])->toBe($components);
 })->with(['', " \t "]);
 
 test('never truncates or repairs a covered field', function (string $value): void {
-    expect(WebBotAuthRequest::capture('GET', 'https', 'site.test', webBotHeaders(' "accept"') + ['accept' => $value]))->toBeNull();
+    expect(WebBotAuthRequest::capture('GET', 'https', 'site.test', webBotHeaders(' "accept"') + ['accept' => $value], ['site.test']))->toBeNull();
 })->with(["a\r", "\nb", "a\0", "\x01", "\x7f", "\xc3(", str_repeat('é', 512).'x']);
 
 test('enforces both individual byte ceilings and the encoded JSON ceiling', function (): void {
@@ -90,7 +90,7 @@ test('enforces both individual byte ceilings and the encoded JSON ceiling', func
         $headers[$key] = str_pad($headers[$key], $size);
     }
     $headers += ['accept' => [str_repeat('a', 1024)], 'user-agent' => 'a', 'accept-language' => str_repeat('b', 512), 'accept-encoding' => 'gzip'];
-    $capture = fn (array $fields) => WebBotAuthRequest::capture('GET', 'https', 'SITE.test:443', $fields)?->toPayload();
+    $capture = fn (array $fields) => WebBotAuthRequest::capture('GET', 'https', 'SITE.test:443', $fields, ['site.test'])?->toPayload();
     $payload = $capture($headers);
     expect($payload['authority'])->toBe('site.test');
     $headers['user-agent'] .= str_repeat('a', 8192 - strlen(json_encode($payload)));
@@ -99,11 +99,12 @@ test('enforces both individual byte ceilings and the encoded JSON ceiling', func
     expect($capture($headers))->toBeNull();
 });
 
-test('optional host filtering compares normalized names without rewriting evidence', function (string $authority, ?array $hosts, ?string $expected): void {
+test('host filtering is required and compares normalized names without rewriting evidence', function (string $authority, ?array $hosts, ?string $expected): void {
     $request = WebBotAuthRequest::capture('GET', 'https', $authority, webBotHeaders(), allowedHosts: $hosts);
     expect($request?->toPayload()['authority'])->toBe($expected);
 })->with([
-    ['other.test', null, 'other.test'],
+    ['other.test', null, null],
+    ['site.test', null, null],
     ['other.test', [], null],
     ['x.com', ['*.com'], null],
     ['x.co', ['*.co.'], null],

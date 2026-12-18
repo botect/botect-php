@@ -4,6 +4,15 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+## v0.10.0 — 2026-12-17
+
+### Changed
+
+- **Plain PHP must name its hosts to forward signed crawler evidence.** `WebBotAuthRequest::capture()` now
+  returns `null` when `allowedHosts` is omitted or `null`, instead of forwarding with the request's Host unchecked.
+  Pass your site's hosts, e.g. `allowedHosts: ['example.com', 'www.example.com']`. Pages are still recorded.
+  Laravel is unchanged: it always passes the APP_URL host or `BOTECT_SIGNED_HOSTS`.
+
 ## v0.9.0 — 2026-12-16
 
 ### Breaking

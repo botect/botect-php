@@ -311,9 +311,9 @@ test('page-report normalization and local shape hashing share the exact same nam
 test('legacy calls and failed or inapplicable capture leave the page contract intact', function (): void {
     $page = $this->sdk->page();
     $headers = ['Signature' => 'a=:YQ==:', 'Signature-Agent' => '"https://you.com"', 'Signature-Input' => 'a=("@authority" "signature-agent");tag="web-bot-auth"'];
-    $valid = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers);
+    $valid = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers, ['site.test']);
     $headers['Signature-Input'] = 'a=("@authority" "signature-agent" "cookie");tag="web-bot-auth"';
-    $invalid = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers + ['cookie' => 'private']);
+    $invalid = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers + ['cookie' => 'private'], ['site.test']);
     expect($valid)->not->toBeNull()->and($invalid)->toBeNull()
         ->and($this->sdk->recordPage($page, 'GET', '/', [], '', 0, null, 'Browser'))->toBeTrue()
         ->and($this->sdk->recordPage($page, 'GET', '/', userAgent: 'Browser', webBotAuth: $invalid))->toBeTrue()
@@ -341,7 +341,7 @@ test('plain PHP sends the five evidence fields with object components after deli
         'Signature-Input' => 'sig2=("@authority" "signature-agent"'.($extra ? ' "accept"' : '').');tag="web-bot-auth"',
         'Accept' => 'text/html',
     ];
-    $auth = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers);
+    $auth = WebBotAuthRequest::capture('GET', 'https', 'site.test', $headers, ['site.test']);
     try {
         expect($sdk->recordPage($sdk->page(), 'GET', '/', webBotAuth: $auth))->toBeTrue()
             ->and($transport->requests)->toBe([]);
