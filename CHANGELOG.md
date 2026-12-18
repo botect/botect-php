@@ -4,6 +4,8 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+## v0.10.0 — 2026-12-17
+
 ### Changed
 
 - **Plain PHP must name its hosts to forward signed crawler evidence.** `WebBotAuthRequest::capture()` now
