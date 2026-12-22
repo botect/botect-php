@@ -13,23 +13,24 @@ final readonly class CollectorController
 {
     public function __invoke(): Response
     {
+        $checks = request()->query('checks') === '1.9.0';
         $copy = null;
         $ttl = max(1, (int) config('botect.collector_ttl', 3600));
         try {
             $url = app(Configuration::class)->collectorUrl;
             $cache = app('cache')->store(config('botect.cache_store'));
-            $key = 'botect:collector:at1:'.hash('sha256', $url);
-            $copy = $this->read($cache->get($key));
+            $key = ($checks ? 'botect:collector:checks:1.9.0:' : 'botect:collector:at1:').hash('sha256', $url);
+            $copy = $this->read($cache->get($key), $checks);
             if ($copy === null || now()->timestamp >= $copy['fetched'] + $ttl) {
-                $cache->lock($key.':refresh', 15)->get(function () use ($cache, $key, $ttl, $url, &$copy): void {
+                $cache->lock($key.':refresh', 15)->get(function () use ($cache, $key, $ttl, $url, $checks, &$copy): void {
                     // Another worker may have refreshed between the first read and the lock.
-                    $copy = $this->read($cache->get($key)) ?? $copy;
+                    $copy = $this->read($cache->get($key), $checks) ?? $copy;
                     if ($copy !== null && now()->timestamp < $copy['fetched'] + $ttl) {
                         return;
                     }
 
                     $response = app(HttpTransport::class)->send('GET', $url, ['Accept' => 'application/javascript'], null);
-                    if ($response->status !== 200 || ! $this->valid($response->body)) {
+                    if ($response->status !== 200 || ! $this->valid($response->body, $checks)) {
                         return;
                     }
 
@@ -56,15 +57,17 @@ final readonly class CollectorController
     }
 
     /** @return array{body:string, fetched:int}|null */
-    private function read(mixed $copy): ?array
+    private function read(mixed $copy, bool $checks): ?array
     {
         return is_array($copy) && is_int($copy['fetched'] ?? null) && is_string($copy['body'] ?? null)
-            && $this->valid($copy['body']) ? $copy : null;
+            && $this->valid($copy['body'], $checks) ? $copy : null;
     }
 
-    private function valid(string $body): bool
+    private function valid(string $body, bool $checks): bool
     {
         return strlen($body) <= 262144 && str_contains($body, 'data-probe-endpoint')
+            && (! $checks || (str_contains($body, 'data-check-bootstrap') && str_contains($body, 'prepareCheck')
+                && str_contains($body, 'check_form') && str_contains($body, 'check_snapshot')))
             // Match the probe payload keys even when the collector is minified.
             && preg_match('~\bsession_token\s*:\s*[\w$]+\s*,\s*ticket\s*:[^,{}]+,\s*probe\s*:~', $body) === 1
             && ! str_starts_with(ltrim($body, "\xEF\xBB\xBF \t\n\r\0\x0B\x0C"), '<');

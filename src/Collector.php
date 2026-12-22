@@ -20,7 +20,16 @@ final readonly class Collector
         return '<template id="botect-collector">'.$this->tag(null, $cspNonce, true).'</template>';
     }
 
-    private function tag(?Page $page, ?string $cspNonce, bool $firstParty): string
+    /** @param array{session_token:string,ticket:string} $bootstrap */
+    public function renderCheck(array $bootstrap, ?Page $page = null, ?string $cspNonce = null): string
+    {
+        // Never serialize the signed cookie returned by AdmissionTicket::bootstrap().
+        $json = json_encode(['session_token' => $bootstrap['session_token'], 'ticket' => $bootstrap['ticket']], JSON_THROW_ON_ERROR);
+
+        return $this->tag($page, $cspNonce, true, $json);
+    }
+
+    private function tag(?Page $page, ?string $cspNonce, bool $firstParty, ?string $bootstrap = null): string
     {
         $endpoint = rtrim($this->configuration->apiUrl, '/').'/events';
         if ($this->configuration->serverIngestEnabled && $page !== null) {
@@ -30,6 +39,11 @@ final readonly class Collector
         if ($firstParty) {
             $attributes['src'] = $this->configuration->collectorPath;
             $attributes['data-probe-endpoint'] = $this->configuration->probePath;
+        }
+        if ($bootstrap !== null) {
+            $attributes['src'] .= '?checks=1.9.0';
+            $attributes['data-bootstrap'] = $bootstrap;
+            $attributes['data-check-bootstrap'] = $this->configuration->checkBootstrapPath;
         }
         if ($cspNonce !== null) {
             $attributes['nonce'] = $cspNonce;

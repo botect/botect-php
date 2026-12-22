@@ -29,6 +29,8 @@ return [
     // null: on whenever `tracking.enabled` or `enforcement.farm_signatures.enabled` is on. See above.
     'server_ingest_enabled' => $serverIngest,
     'ingest_path' => env('BOTECT_INGEST_PATH', '/_botect/events'),
+    'check_timeout_ms' => (int) env('BOTECT_CHECK_TIMEOUT_MS', 350),
+    'check_bootstrap_path' => env('BOTECT_CHECK_BOOTSTRAP_PATH', '/_botect/check-bootstrap'),
     'probe_path' => env('BOTECT_PROBE_PATH', '/_botect/probe'),
     'collector_path' => env('BOTECT_COLLECTOR_PATH', Collector::ASSET),
     'collector_ttl' => (int) env('BOTECT_COLLECTOR_TTL', 3600),

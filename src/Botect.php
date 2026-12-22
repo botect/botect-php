@@ -6,6 +6,7 @@ namespace Botect;
 
 use Botect\Actions\AdmitAction;
 use Botect\Actions\AssertLoggedInAction;
+use Botect\Actions\CheckAction;
 use Botect\Actions\DeliverAction;
 use Botect\Actions\ForwardEventsAction;
 use Botect\Actions\GetVerdictAction;
@@ -14,6 +15,7 @@ use Botect\Actions\MatchFarmSignatureAction;
 use Botect\Actions\RecordPageAction;
 use Botect\Actions\RefreshAddressListsAction;
 use Botect\Actions\RefreshFarmSignaturesAction;
+use Botect\Actions\ReportCheckOutcomeAction;
 use Botect\Contracts\AddressListStore;
 use Botect\Contracts\Dispatcher;
 use Botect\Contracts\FarmSignatureStore;
@@ -97,6 +99,20 @@ final readonly class Botect
         } catch (Throwable) {
             return Admission::retry();
         }
+    }
+
+    /** @param list<string> $headerNames Ordered names from the form-page GET only. */
+    public function check(string $event, string $requestId, ?string $sessionToken, ?string $ticketId, string $ip,
+        #[\SensitiveParameter] ?string $email = null, #[\SensitiveParameter] ?string $emailDomain = null,
+        ?string $customName = null, array $headerNames = [], bool $emailVerified = false): CheckResult
+    {
+        return (new CheckAction(new ApiClient($this->configuration, $this->transport)))->execute(
+            $event, $requestId, $sessionToken, $ticketId, $ip, $email, $emailDomain, $customName, $headerNames, $emailVerified);
+    }
+
+    public function reportCheckOutcome(string $requestId, string $status): array
+    {
+        return (new ReportCheckOutcomeAction(new ApiClient($this->configuration, $this->transport)))->execute($requestId, $status);
     }
 
     public function matchAddressList(?ClientIp $clientIp, ?bool $loggedIn): AddressListDecision
@@ -272,6 +288,11 @@ final readonly class Botect
     public function forwardEvents(string $pageToken, array $body, ?string $idempotencyKey = null, ?string $sessionCookie = null, ClientIp|string|null $observedIp = null, ?DateTimeImmutable $relayedAt = null): bool
     {
         return (new ForwardEventsAction($this->configuration, $this->dispatcher, new PageTokens($this->configuration)))->execute($pageToken, $body, $idempotencyKey, $sessionCookie, $observedIp, $relayedAt);
+    }
+
+    public function checkCollector(array $bootstrap, ?Page $page = null, ?string $cspNonce = null): string
+    {
+        return (new Collector($this->configuration))->renderCheck($bootstrap, $page, $cspNonce);
     }
 
     public function collectorTemplate(?string $cspNonce = null): string

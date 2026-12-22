@@ -10,7 +10,7 @@ use InvalidArgumentException;
 
 final class EventBatch
 {
-    private const NUMBERS = [
+    public const NUMBERS = [
         'mouse_entropy' => 1, 'scroll_velocity' => 1000000, 'visibility_changes' => 10000,
         'first_input_delay_ms' => 86400000, 'total_ms' => 86400000, 'visible_ms' => 86400000,
         'mouse_moves' => 1000000, 'pointer_moves' => 1000000, 'scroll_events' => 1000000,

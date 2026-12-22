@@ -9,9 +9,9 @@ use Botect\Configuration;
 use Botect\Exceptions\DeliveryException;
 use Botect\Laravel\Contracts\ClientIpResolver;
 use Botect\Support\AdmissionTicket;
+use Botect\Support\VerifiedProbe;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use stdClass;
 use Throwable;
 
 final readonly class VerifiedProbeController
@@ -33,8 +33,12 @@ final readonly class VerifiedProbeController
 
             // Decode the original bytes so middleware cannot trim an invalid ticket into a valid one.
             $data = json_decode($request->getContent(), false, 8);
+            if ((isset($data->probe->check_form) || isset($data->probe->check_snapshot))
+                && strlen($request->getContent()) > VerifiedProbe::MAX_BYTES) {
+                return $this->reply(413);
+            }
             if (! is_string($data->session_token ?? null) || ! is_string($data->ticket ?? null)
-                || ! $this->validProbe($data->probe ?? null)) {
+                || ! VerifiedProbe::valid($data->probe ?? null)) {
                 return $this->reply(422);
             }
             $ticket = AdmissionTicket::verify($config, $data->session_token, $data->ticket,
@@ -49,31 +53,14 @@ final readonly class VerifiedProbeController
 
             return $this->reply($accepted ? 200 : 503);
         } catch (DeliveryException $e) {
+            if ($e->status === 413 && isset($data->probe->check_form)) {
+                return $this->reply(413);
+            }
+
             return $this->reply(in_array($e->status, [409, 422], true) ? $e->status : 503);
         } catch (Throwable) {
             return $this->reply(503);
         }
-    }
-
-    private function validProbe(mixed $probe): bool
-    {
-        if (! $probe instanceof stdClass || count((array) $probe) !== 9
-            || ! is_string($probe->collector_version ?? null) || ! preg_match('/^[0-9]{1,3}(?:\.[0-9]{1,3}){2}$/D', $probe->collector_version)
-            || ! is_array($probe->languages ?? null) || count($probe->languages) > 8) {
-            return false;
-        }
-        foreach (['js_passed', 'webdriver', 'headless_ua', 'headless', 'zero_viewport', 'missing_plugins', 'navigator_anomaly'] as $flag) {
-            if (! is_bool($probe->$flag ?? null)) {
-                return false;
-            }
-        }
-        foreach ($probe->languages as $language) {
-            if (! is_string($language) || $language === '' || mb_strlen($language, 'UTF-8') > 64) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private function reply(int $status): JsonResponse

@@ -31,15 +31,38 @@ final readonly class LaravelHttpTransport implements ResponseLimitAwareTransport
         return new self($this->http, $this->configuration, $bytes);
     }
 
-    public function send(string $method, string $url, array $headers, ?string $body): Response
+    public function send(string $method, string $url, array $headers, #[\SensitiveParameter] ?string $body): Response
     {
+        $checksUrl = rtrim($this->configuration->apiUrl, '/').'/checks';
+        $checks = $body !== null && ($url === $checksUrl || str_starts_with($url, $checksUrl.'/'));
+        $http = $this->http;
+        if ($checks) {
+            // Keep test stubs and the stray-request guard, but never publish the
+            // request to Laravel's HTTP events, middleware or request recorder.
+            $http = new class($http) extends Factory
+            {
+                public function __construct(Factory $source)
+                {
+                    parent::__construct();
+                    // Inherit network settings, never debug streams, hooks, custom
+                    // handlers or options that can replace or persist the payload.
+                    $this->globalOptions = array_intersect_key(value($source->globalOptions), array_flip([
+                        'proxy', 'verify', 'cert', 'ssl_key', 'force_ip_resolve', 'version',
+                        'idn_conversion', 'decode_content', 'expect', 'headers',
+                    ]));
+                    $this->stubCallbacks = $source->stubCallbacks;
+                    $this->preventStrayRequests = $source->preventingStrayRequests();
+                }
+            };
+        }
         $limit = $this->responseLimit;
         try {
-            $request = $this->http->withHeaders($headers)
-                ->connectTimeout($this->configuration->connectTimeoutMs / 1000)
+            $request = $checks ? $http->replaceHeaders($headers) : $http->withHeaders($headers);
+            $ca = $checks ? ($request->getOptions()['verify'] ?? null) : null;
+            $request->connectTimeout($this->configuration->connectTimeoutMs / 1000)
                 ->timeout($this->configuration->timeoutMs / 1000)
                 ->withoutRedirecting()
-                ->withOptions(['verify' => true, 'progress' => static function (float $total, float $downloaded) use ($limit): void {
+                ->withOptions(['verify' => is_string($ca) && $ca !== '' ? $ca : true, 'progress' => static function (float $total, float $downloaded) use ($limit): void {
                     if ($downloaded > $limit) {
                         throw new DeliveryException(false);
                     }
@@ -52,7 +75,15 @@ final readonly class LaravelHttpTransport implements ResponseLimitAwareTransport
                         throw new DeliveryException(false);
                     }
                 }]);
-            $response = $request->send($method, $url, ['body' => $body ?? '']);
+            // A resource keeps the JSON string out of framework stack arguments.
+            $payload = $body ?? '';
+            if ($checks) {
+                $payload = fopen('php://memory', 'w+b');
+                if (! $payload || fwrite($payload, $body) !== strlen($body) || ! rewind($payload)) {
+                    throw new DeliveryException(false);
+                }
+            }
+            $response = $request->send($method, $url, ['body' => $payload]);
             $stream = $response->toPsrResponse()->getBody();
             if ($stream->isSeekable()) {
                 $stream->rewind();
@@ -73,6 +104,9 @@ final readonly class LaravelHttpTransport implements ResponseLimitAwareTransport
         } catch (DeliveryException $exception) {
             throw $exception;
         } catch (Throwable $exception) {
+            if ($checks) {
+                throw new DeliveryException(true);
+            }
             if ($limit === 1048576) {
                 for ($cause = $exception; $cause !== null; $cause = $cause->getPrevious()) {
                     if ($cause instanceof DeliveryException) {

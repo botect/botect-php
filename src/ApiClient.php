@@ -8,8 +8,11 @@ use Botect\Contracts\HttpTransport;
 use Botect\Contracts\ResponseLimitAwareTransport;
 use Botect\Contracts\TimeoutAwareTransport;
 use Botect\Exceptions\DeliveryException;
+use Botect\Http\Response;
 use Botect\Support\AddressListFormat;
+use Botect\Support\CheckRequestId;
 use Botect\Support\SessionToken;
+use Botect\Support\VerifiedProbe;
 use Exception;
 use InvalidArgumentException;
 use Throwable;
@@ -125,9 +128,59 @@ final readonly class ApiClient
 
     public function verifiedProbe(string $token, array $payload): bool
     {
+        // The private envelope differs from the browser body, including JSON escaping.
+        $probe = (array) ($payload['probe'] ?? []);
+        if (isset($probe['check_form']) && strlen(json_encode($payload, JSON_THROW_ON_ERROR)) > VerifiedProbe::MAX_BYTES) {
+            throw new DeliveryException(false, 413);
+        }
         $data = $this->request('POST', '/sessions/'.SessionToken::validate($token).'/verified-probe', $payload, requireOk: true);
 
         return $data === ['accepted' => true];
+    }
+
+    public function evaluateCheck(#[\SensitiveParameter] array $fields): Response
+    {
+        return $this->checkRequest('/checks', $fields);
+    }
+
+    public function reportCheckOutcome(string $id, string $status): Response
+    {
+        if (! CheckRequestId::valid($id) || ! in_array($status, ['succeeded', 'failed'], true)) {
+            return new Response(422);
+        }
+
+        return $this->checkRequest('/checks/'.$id.'/outcome', ['status' => $status]);
+    }
+
+    // Never pass Checks through delivery diagnostics or attach a transport exception as a cause.
+    private function checkRequest(string $path, #[\SensitiveParameter] array $fields): Response
+    {
+        if ($this->configuration->privateKey === null) {
+            return new Response(401);
+        }
+        $body = json_encode($fields);
+        if ($body === false || strlen($body) > 8192) {
+            return new Response($body === false ? 422 : 413);
+        }
+        $url = rtrim($this->configuration->apiUrl, '/').$path;
+        $headers = ['Accept' => 'application/json', 'Content-Type' => 'application/json', 'Authorization' => 'Bearer '.$this->configuration->privateKey, 'User-Agent' => 'botect-sdk-php/0.1'];
+        $timeout = $this->configuration->checkTimeoutMs;
+        try {
+            $transport = $this->transport instanceof TimeoutAwareTransport
+                ? $this->transport->withTimeouts(min($timeout, $this->configuration->connectTimeoutMs), $timeout)
+                : $this->transport;
+            try {
+                return $transport->send('POST', $url, $headers, $body);
+            } catch (Exception $e) {
+                if ($e instanceof DeliveryException && (! $e->retryable || $e->status !== 0)) {
+                    return new Response($e->status);
+                }
+
+                return $transport->send('POST', $url, $headers, $body);
+            }
+        } catch (Throwable $e) {
+            return new Response($e instanceof DeliveryException ? $e->status : 0);
+        }
     }
 
     public function admission(string $token, array $payload): array
