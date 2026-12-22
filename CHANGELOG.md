@@ -4,6 +4,8 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+## v0.11.0 — 2026-12-22
+
 ### Added
 
 - Synchronous Checks for six events in plain PHP and Laravel, with timestamped request IDs,
