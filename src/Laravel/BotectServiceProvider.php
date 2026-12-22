@@ -22,6 +22,7 @@ use Botect\Laravel\Commands\RefreshFarmSignaturesCommand;
 use Botect\Laravel\Contracts\ClientIpResolver;
 use Botect\Laravel\Contracts\VerdictHandler;
 use Botect\Laravel\Http\ChallengeController;
+use Botect\Laravel\Http\CheckBootstrapController;
 use Botect\Laravel\Http\CollectorController;
 use Botect\Laravel\Http\IngestController;
 use Botect\Laravel\Http\VerifiedProbeController;
@@ -55,6 +56,8 @@ final class BotectServiceProvider extends ServiceProvider
             serverIngestEnabled: ServerIngest::enabled(),
             ingestPath: $app['config']->get('botect.ingest_path'),
             collectorPath: $app['config']->get('botect.collector_path'),
+            checkTimeoutMs: (int) ($app['config']->get('botect.check_timeout_ms') ?? 350),
+            checkBootstrapPath: $app['config']->get('botect.check_bootstrap_path') ?? '/_botect/check-bootstrap',
             probePath: $app['config']->get('botect.probe_path'),
             admissionTimeoutMs: (int) $app['config']->get('botect.admission_timeout_ms'),
             connectTimeoutMs: (int) $app['config']->get('botect.connect_timeout_ms'),
@@ -95,6 +98,7 @@ final class BotectServiceProvider extends ServiceProvider
                 default => throw new InvalidArgumentException('Unknown Botect delivery driver.'),
             };
         });
+        $this->app->bind(CheckGuard::class, CheckGuard::class);
         $this->app->singletonIf(ClientIpResolver::class, fn ($app): ClientIpResolver => ClientIpResolverFactory::make($app));
         $this->app->singletonIf(VerdictHandler::class, fn ($app): VerdictHandler => $app->make($app['config']->get('botect.enforcement.handler')));
         $this->app->scoped(Botect::class, fn ($app): Botect => new Botect($app->make(Configuration::class), $app->make(Dispatcher::class), $app->make(VerdictCache::class), $app->make(HttpTransport::class), $app->make(FarmSignatureStore::class), static function (string $event, array $context) use ($app): void {
@@ -151,7 +155,9 @@ final class BotectServiceProvider extends ServiceProvider
         if (! $this->app->routesAreCached() && config('botect.site_key') && config('botect.private_key')) {
             $probe = config('botect.probe_path');
             $collector = config('botect.collector_path');
-            Configuration::validateProtectedPaths($collector, $probe, config('botect.ingest_path'), config('botect.enforcement.farm_signatures.path', '/_botect/challenge'));
+            $bootstrap = config('botect.check_bootstrap_path') ?? '/_botect/check-bootstrap';
+            Configuration::validateProtectedPaths($collector, $probe, config('botect.ingest_path'), config('botect.enforcement.farm_signatures.path', '/_botect/challenge'), $bootstrap);
+            $router->get($bootstrap, CheckBootstrapController::class)->name('botect.check-bootstrap');
             $router->get($collector, CollectorController::class)->name('botect.collector');
             $router->post($probe, VerifiedProbeController::class)->name('botect.probe');
         }

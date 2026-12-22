@@ -4,6 +4,15 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+## v0.11.0 — 2026-12-22
+
+### Added
+
+- Synchronous Checks for six events in plain PHP and Laravel, with timestamped request IDs,
+  separate recommendations and actions, one bounded transport retry and optional outcome reports.
+- Collector 1.9.0 support for marked forms, a private session refresh route and paired submit
+  evidence. Rebuild Laravel route and configuration caches when installing Checks.
+
 ## v0.10.0 — 2026-12-17
 
 ### Changed

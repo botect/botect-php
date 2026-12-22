@@ -36,6 +36,7 @@ This setting controls server deliveries and cached-verdict refreshes. Browser ev
 ## What the SDK does
 
 - Renders the Botect browser collector with your project's site key.
+- [Checks form submissions](#checks-for-forms) synchronously and reports optional outcomes.
 - Reads cached session verdicts and schedules background refreshes.
 - Queues assertions that a visitor has authenticated in your application.
 - Supports optional server page tracking and forwarding browser events through your application.
@@ -224,6 +225,200 @@ BOTECT_QUEUE=botect
 Both overrides are independent. If you set either, make sure a worker consumes the selected connection and queue.
 
 Laravel verdicts use your configured cache store. Web processes and queue workers must share that cache for background refreshes to be useful; set `BOTECT_CACHE_STORE` when needed.
+
+## Checks for forms
+
+Use a Check just before you attempt a sign-up, login, order, password reset, profile
+change or custom action. Your server chooses the event and decides how to verify
+or refuse a visitor. Keep your normal validation, authentication, CSRF protection
+and duplicate submission safeguards.
+
+Use HTTPS, both project keys, a subscribed project with scoring enabled and collector
+1.9.0. In the dashboard start each event in **Observe**. Review its recommendations
+before switching that event to **Enforce**. Off skips evaluation. The protected-route
+settings have no effect on Checks.
+
+### Laravel
+
+1. Follow the [Laravel quickstart](#laravel-quickstart). Set `BOTECT_CLIENT_IP` to
+   `request` with Laravel's trusted proxies configured, or select a header your edge
+   always overwrites. All requests need the same real visitor address. The guard
+   rejects inferred addresses.
+2. Send these paths through Laravel. Rebuild route and config caches after installing
+   or changing paths. Allow the collector cache to vary by query string.
+
+   | Request | Purpose | Path setting |
+   | --- | --- | --- |
+   | GET `/_botect/sdk.js?checks=1.9.0` | Local collector with form support | `botect.collector_path` |
+   | GET `/_botect/check-bootstrap` | Fresh signed ticket for this session | `botect.check_bootstrap_path` |
+   | POST `/_botect/probe` | Verify and register browser evidence | `botect.probe_path` |
+
+3. In the web middleware group, return the form page with
+   `Cache-Control: private, no-store`. Bypass CDN and full-page caches for it and the
+   bootstrap. Replace the ordinary collector or `@botect` directive on that page
+   with this single tag, even if there are multiple forms.
+
+```blade
+{!! app(\Botect\Laravel\CheckGuard::class)->collector() !!}
+<form action="/register" method="post" data-botect-check="signup">
+    @csrf
+    <input type="email" name="email" required>
+    <button type="submit">Sign up</button>
+</form>
+```
+
+4. In your POST handler, after validating the operation, use its server-side request
+   ID as described below. The guard verifies the signed cookie, ticket, session,
+   age and IP. Missing or invalid proof goes to Botect as two null fields.
+
+```php
+use Botect\Laravel\CheckGuard;
+use Botect\Laravel\Facades\Botect;
+
+$result = app(CheckGuard::class)->check('signup', $requestId, email: $validated['email']);
+// Botect::check(...) on the Laravel facade calls the same guard.
+if ($result->action === 'refuse') {
+    abort(403);
+}
+if ($result->action === 'challenge') {
+    return $this->requireVerification(); // Your verification screen.
+}
+// Continue your registration flow. Report only after an attempt finishes.
+```
+
+### Plain PHP
+
+1. Create `botect.php` from the [plain PHP quickstart](#plain-php-quickstart).
+   Save [checks.php](examples/checks.php) beside it. Set `APP_ORIGIN` to your exact
+   origin, for example https://shop.example.org without a trailing slash. The example
+   uses `REMOTE_ADDR` for direct connections. Behind a proxy, configure the web server
+   to restore the real visitor address only from trusted proxies.
+2. Serve the 1.9.0 collector from your configured collector URL as a static copy
+   at `/_botect/sdk.js`. Route GET `/_botect/check-bootstrap` and POST `/_botect/probe`
+   to checks.php, preserving the path. The example refreshes the signed cookie,
+   checks the origin, validates the probe and sends it over the private API.
+3. Include checks.php before any output on the form page. Keep this page and
+   bootstrap out of shared caches. Use one tag and the same form markup as above
+   with your own CSRF field in place of `@csrf`.
+
+```php
+require __DIR__.'/checks.php';
+$fresh = $bootstrap();
+echo $fresh === null ? $botect->collector() : $botect->checkCollector($fresh);
+```
+
+4. In your POST handler include the same file. After local validation and CSRF
+   checks, verify proof against the current signed cookie and trusted address.
+   Only the verified ticket ID goes to Botect.
+
+```php
+require __DIR__.'/checks.php';
+$session = $_POST['botect_session'] ?? null;
+$signed = $_POST['botect_ticket'] ?? null;
+$ticket = is_string($session) && is_string($signed)
+    ? \Botect\Support\AdmissionTicket::verify($config, $session, $signed, $cookie, $client)
+    : null;
+$result = $botect->check('signup', $requestId, $ticket ? $session : null,
+    $ticket?->id, $client?->ip ?? '', email: $validated['email']);
+if ($result->action === 'refuse') {
+    http_response_code(403);
+    exit;
+}
+if ($result->action === 'challenge') {
+    require __DIR__.'/verify.php'; // Your verification screen.
+    exit;
+}
+// Continue registration.
+```
+
+### Choose one event per operation
+
+Match the form's `data-botect-check` to the event chosen in your server code.
+These are separate examples using the Laravel guard. In plain PHP insert the
+verified session, ticket ID and visitor IP after `$requestId` as shown above.
+
+```php
+$guard = app(\Botect\Laravel\CheckGuard::class);
+$guard->check('signup', $requestId, email: $email);
+$guard->check('login', $requestId, email: $email);
+$guard->check('order', $requestId, emailDomain: $domain);
+$guard->check('password_reset', $requestId, email: $email);
+$guard->check('profile_update', $requestId, email: $verifiedAccountEmail, emailVerified: true);
+$guard->check('custom', $requestId, customName: 'support_ticket');
+```
+
+Use `data-botect-check="custom" data-botect-check-name="support_ticket"` on the
+last form. Choose a stable lowercase name starting with a letter, up to 48 letters,
+digits, underscores or hyphens. The six event names are reserved.
+
+Send a full address, just its domain, or neither. Domain-only checks omit mailbox,
+alias and role evidence. Set `emailVerified` only when your server has independently
+verified control of that full address. Email and domain allow entries require this
+assertion. Keep addresses out of logs, traces, caches and jobs, including in any
+custom HTTP transport. Mark its body parameter with `#[\SensitiveParameter]`.
+The SDK sends Checks synchronously and skips Laravel HTTP recording and event
+listeners for evaluations. Never send passwords or payment details.
+
+The collector gets fresh proof on each marked same-origin form POST. For a custom
+submit handler prevent native submission, await `window.Botect.prepareCheck(form)`,
+then send its `session_token` as `botect_session` and ticket as `botect_ticket` to your
+server. If preparation fails, submit without proof. Keep the original signed ticket
+on your own origin. In plain PHP the optional `headerNames` argument accepts only
+ordered, distinct, allowed lowercase header names from the original form-page GET.
+Omit it when unavailable. Never forward POST headers or values.
+
+### IDs, retries and outcomes
+
+Generate an ID **once** when your server creates a validated operation. Bind it
+atomically to that operation in your application before the first request. On
+duplicate submissions load the existing ID and deduplicate the business action.
+Never accept the ID from the browser or share it between accounts, orders or attempts.
+
+```php
+$requestId = \Botect\Support\CheckRequestId::generate(); // Only for a new operation.
+```
+
+The first 12 of 32 lowercase hex digits encode Unix milliseconds. A lowercase UUIDv7
+without dashes works too. The fixture ID `01a29797d4007a43a5cb2b13ceb41fea` is an
+example only. Synchronize your clock. Unseen IDs expire after 24 hours and may be
+at most five minutes ahead.
+
+- Follow **action** even if available is false. **decision** is the recommendation.
+  Observe can recommend refusal while allowing the operation. Enforce can challenge
+  on `PROOF_REQUIRED` with a null decision. Only after that explicit code may you
+  prepare fresh proof once and resubmit the same operation with its original ID.
+- Each attempt has its own 350 ms timeout. A transport failure gets at most one
+  immediate retry with identical bytes. Throttling, quota exhaustion, outages and
+  malformed answers return `available=false` and `action=allow`. Check code for
+  `UNAUTHENTICATED`, `NO_ACTIVE_SUBSCRIPTION`, `INVALID_CLIENT_IP`, `INVALID_PAYLOAD`,
+  `UNKNOWN_CHECK_EVENT`, `REQUEST_CONFLICT` or `REQUEST_EXPIRED` and fix the integration.
+- If `commitment` is `unknown`, `checksUsed` is null. Botect may already have completed
+  the operation. Recover only by replaying the original check with the same inputs,
+  including the original verified ticket ID, even after the 60-second ticket expires.
+  Use the core check method with the original trusted inputs from your authorized
+  operation context. Never mint a replacement ticket or ID for a lost response.
+  If you cannot reproduce the request, keep the unavailable result.
+- A completed evaluation uses one Check, including in Observe or on refusal.
+  Replays return the original `checksUsed` without charging again. Off, trusted and
+  customer allow bypasses, missing proof, quota failures and outcome reports are free.
+  Inspect reason, points, `challengeAt` and the ordered signals for an explanation.
+
+Optionally report the actual result of an attempted action within 24 hours of the
+completed Check. Skip refusals, pending challenges and abandoned actions. A failed
+login means authentication was attempted and failed. Send one status per ID.
+Identical retries return the original acknowledgement. Changing status conflicts.
+
+```php
+if ($result->checksUsed === 1 && is_bool($succeeded)) {
+    $status = $succeeded ? 'succeeded' : 'failed';
+    $ack = $botect->reportCheckOutcome($requestId, $status); // Plain PHP
+    // In Laravel use $ack = \Botect\Laravel\Facades\Botect::reportCheckOutcome($requestId, $status);
+}
+```
+
+Success includes status, `reported_at`, `request_id`, event, `custom_name` and `checks_used=0`.
+On failure inspect the acknowledgement's code. An outcome never changes the original
+decision. Failed login and password reset reports can inform later Checks.
 
 ## Protected routes in Laravel
 
@@ -1007,6 +1202,8 @@ if (!in_array($path, [$config->ingestPath, $config->challengePath], true)) {
 | Farm signature action | `farmSignatureAction` | `botect.enforcement.farm_signatures.action` / `BOTECT_FARM_SIGNATURES_ACTION` | `observe` |
 | Local ingest path | `ingestPath` | `botect.ingest_path` / `BOTECT_INGEST_PATH` | `/_botect/events` |
 | Visitor address source | argument to `recordPage()` / `forwardEvents()` | `botect.client_ip` / `BOTECT_CLIENT_IP` | `auto` |
+| Checks bootstrap path | `checkBootstrapPath` | `botect.check_bootstrap_path` / `BOTECT_CHECK_BOOTSTRAP_PATH` | `/_botect/check-bootstrap` |
+| Checks timeout per attempt | `checkTimeoutMs` | `botect.check_timeout_ms` / `BOTECT_CHECK_TIMEOUT_MS` | 350 ms |
 | Lookup connection timeout | `connectTimeoutMs` | `botect.connect_timeout_ms` / `BOTECT_CONNECT_TIMEOUT_MS` | 200 ms |
 | Lookup request timeout | `timeoutMs` | `botect.timeout_ms` / `BOTECT_TIMEOUT_MS` | 1,000 ms |
 | Delivery connection timeout | `deliveryConnectTimeoutMs` | `botect.delivery_connect_timeout_ms` / `BOTECT_DELIVERY_CONNECT_TIMEOUT_MS` | 1,000 ms |
@@ -1019,7 +1216,7 @@ API and collector URLs must be absolute HTTPS URLs. See [`Configuration`](src/Co
 
 ### Timeouts
 
-The SDK makes two kinds of request, and they have different budgets.
+Checks and admission each have independent timeouts of 350 ms per attempt. Other requests use these budgets.
 
 - **Immediate lookups** (`lookupVerdict()`) run inside a visitor's request, so the lookup timeouts stay short: 200 ms to connect and 1,000 ms in total by default. If Botect does not answer in time, the request continues with an allow verdict.
 - **Background deliveries** (page hits, forwarded events, logged-in assertions, and cached-verdict refreshes) run in a queue or spool worker where nothing waits on them, so they use the delivery timeouts: 1,000 ms to connect and 5,000 ms in total by default. A delivery that times out or gets a 5xx response is retried by the worker, with backoff, up to five attempts. Retries are not reported to your error tracker; only a delivery that finally fails is logged, once, with its reason, age and attempt count, so a limit that is too short shows up as slower deliveries rather than error reports.

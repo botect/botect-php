@@ -1,0 +1,332 @@
+{
+    "request": {
+        "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+        "event": "signup",
+        "session_token": "visitor_token_1",
+        "ticket_id": "db2dd800ac284cf08d207be7649d4bfd",
+        "ip": "203.0.113.10",
+        "email_domain": "example.org"
+    },
+    "outcome": {
+        "path": "/v1/checks/01a29797d4007a43a5cb2b13ceb41fea/outcome",
+        "request": {"status": "succeeded"},
+        "response": {
+            "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+            "event": "signup",
+            "custom_name": null,
+            "status": "succeeded",
+            "reported_at": "2026-12-22T00:00:00.000000Z",
+            "checks_used": 0
+        },
+        "instructions": "Report the actual result of an attempted action. Do not report a refusal or a pending challenge as a failure. An outcome does not verify the visitor classification."
+    },
+    "responses": {
+        "allow": {
+            "status": 200,
+            "body": {
+                "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+                "event": "signup",
+                "custom_name": null,
+                "code": "CHECK_COMPLETED",
+                "reason": "no_rule_matched",
+                "mode": "observe",
+                "decision": "allow",
+                "action": "allow",
+                "available": true,
+                "signals": [],
+                "checks_used": 1,
+                "policy_version": 1,
+                "weight_set_id": 1,
+                "weight_version": 1,
+                "points": 0,
+                "challenge_at": 100
+            }
+        },
+        "challenge": {
+            "status": 200,
+            "body": {
+                "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+                "event": "signup",
+                "custom_name": null,
+                "code": "CHECK_COMPLETED",
+                "reason": "listed_address",
+                "mode": "observe",
+                "decision": "challenge",
+                "action": "allow",
+                "available": true,
+                "signals": [
+                    {
+                        "code": "listed_address",
+                        "family": "network",
+                        "strength": "strong",
+                        "weight": 100,
+                        "points": 100,
+                        "suppression": null
+                    }
+                ],
+                "checks_used": 1,
+                "policy_version": 1,
+                "weight_set_id": 1,
+                "weight_version": 1,
+                "points": 100,
+                "challenge_at": 100
+            }
+        },
+        "refuse": {
+            "status": 200,
+            "body": {
+                "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+                "event": "signup",
+                "custom_name": null,
+                "code": "CHECK_COMPLETED",
+                "reason": "webdriver",
+                "mode": "observe",
+                "decision": "refuse",
+                "action": "allow",
+                "available": true,
+                "signals": [
+                    {
+                        "code": "webdriver",
+                        "family": "browser",
+                        "strength": "fixed",
+                        "weight": 0,
+                        "points": 0,
+                        "suppression": null
+                    }
+                ],
+                "checks_used": 1,
+                "policy_version": 1,
+                "weight_set_id": 1,
+                "weight_version": 1,
+                "points": 0,
+                "challenge_at": 100
+            }
+        },
+        "trusted": {
+            "status": 200,
+            "body": {
+                "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+                "event": "signup",
+                "custom_name": null,
+                "code": "CHECK_BYPASSED",
+                "reason": "trusted",
+                "mode": "enforce",
+                "decision": "allow",
+                "action": "allow",
+                "available": true,
+                "signals": [
+                    {
+                        "code": "trusted",
+                        "family": "customer",
+                        "strength": "bypass",
+                        "weight": 0,
+                        "points": 0,
+                        "suppression": null
+                    }
+                ],
+                "checks_used": 0
+            }
+        },
+        "allowed_by_customer": {
+            "status": 200,
+            "body": {
+                "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+                "event": "signup",
+                "custom_name": null,
+                "code": "CHECK_BYPASSED",
+                "reason": "allowed_by_customer",
+                "mode": "enforce",
+                "decision": "allow",
+                "action": "allow",
+                "available": true,
+                "signals": [
+                    {
+                        "code": "allowed_by_customer",
+                        "family": "customer",
+                        "strength": "bypass",
+                        "weight": 0,
+                        "points": 0,
+                        "suppression": null
+                    }
+                ],
+                "checks_used": 0
+            }
+        },
+        "disabled": {
+            "status": 200,
+            "body": {
+                "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+                "event": "signup",
+                "custom_name": null,
+                "code": "CHECKS_DISABLED",
+                "reason": "checks_disabled",
+                "mode": "off",
+                "decision": null,
+                "action": "allow",
+                "available": false,
+                "signals": [],
+                "checks_used": 0
+            }
+        },
+        "proof_required": {
+            "status": 409,
+            "body": {
+                "request_id": "01a29797d4007a43a5cb2b13ceb41fea",
+                "event": "signup",
+                "custom_name": null,
+                "code": "PROOF_REQUIRED",
+                "reason": "ticket_missing",
+                "mode": "enforce",
+                "decision": null,
+                "action": "challenge",
+                "available": false,
+                "signals": [],
+                "checks_used": 0
+            }
+        },
+        "request_conflict": {
+            "status": 409,
+            "body": {
+                "code": "REQUEST_CONFLICT",
+                "reason": "request_conflict",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "request_expired": {
+            "status": 409,
+            "body": {
+                "code": "REQUEST_EXPIRED",
+                "reason": "request_expired",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "unauthenticated": {
+            "status": 401,
+            "body": {
+                "code": "UNAUTHENTICATED",
+                "reason": "unauthenticated",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "no_active_subscription": {
+            "status": 402,
+            "body": {
+                "code": "NO_ACTIVE_SUBSCRIPTION",
+                "reason": "no_active_subscription",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "payload_too_large": {
+            "status": 413,
+            "body": {
+                "code": "PAYLOAD_TOO_LARGE",
+                "reason": "payload_too_large",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "json_required": {
+            "status": 415,
+            "body": {
+                "code": "JSON_REQUIRED",
+                "reason": "json_required",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "invalid_payload": {
+            "status": 422,
+            "body": {
+                "code": "INVALID_PAYLOAD",
+                "reason": "invalid_payload",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "unknown_check_event": {
+            "status": 422,
+            "body": {
+                "code": "UNKNOWN_CHECK_EVENT",
+                "reason": "unknown_check_event",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "rate_limited": {
+            "status": 429,
+            "body": {
+                "code": "RATE_LIMITED",
+                "reason": "rate_limited",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "quota_exhausted": {
+            "status": 503,
+            "body": {
+                "code": "QUOTA_EXHAUSTED",
+                "reason": "quota_exhausted",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "check_unavailable": {
+            "status": 503,
+            "body": {
+                "code": "CHECK_UNAVAILABLE",
+                "reason": "check_unavailable",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "check_timeout": {
+            "status": 504,
+            "body": {
+                "code": "CHECK_TIMEOUT",
+                "reason": "check_timeout",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": 0
+            }
+        },
+        "unknown_commit": {
+            "status": 503,
+            "body": {
+                "code": "CHECK_UNAVAILABLE",
+                "reason": "check_unavailable",
+                "available": false,
+                "decision": null,
+                "action": "allow",
+                "checks_used": null,
+                "commitment": "unknown"
+            }
+        }
+    }
+}
