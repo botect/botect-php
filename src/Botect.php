@@ -47,7 +47,8 @@ final readonly class Botect
     private RefreshFarmSignaturesAction $challengeRefresh;
 
     public function __construct(public Configuration $configuration, private Dispatcher $dispatcher, private VerdictCache $cache, private HttpTransport $transport,
-        ?FarmSignatureStore $farmSignatureStore = null, private ?\Closure $challengeLogger = null, ?AddressListStore $addressListStore = null, private ?\Closure $admissionContext = null)
+        ?FarmSignatureStore $farmSignatureStore = null, private ?\Closure $challengeLogger = null, ?AddressListStore $addressListStore = null, private ?\Closure $admissionContext = null,
+        private ?\Closure $checkFailed = null)
     {
         $this->addressStore = $addressListStore ?? new MemoryAddressListStore;
         $this->farmSignatureStore = $farmSignatureStore ?? new MemoryFarmSignatureStore;
@@ -106,8 +107,18 @@ final readonly class Botect
         #[\SensitiveParameter] ?string $email = null, #[\SensitiveParameter] ?string $emailDomain = null,
         ?string $customName = null, array $headerNames = [], bool $emailVerified = false): CheckResult
     {
-        return (new CheckAction(new ApiClient($this->configuration, $this->transport)))->execute(
+        $started = hrtime(true);
+        $result = (new CheckAction(new ApiClient($this->configuration, $this->transport)))->execute(
             $event, $requestId, $sessionToken, $ticketId, $ip, $email, $emailDomain, $customName, $headerNames, $emailVerified);
+        if (! $result->available && $this->checkFailed !== null) {
+            try {
+                ($this->checkFailed)($event, $result, intdiv(hrtime(true) - $started, 1_000_000));
+            } catch (Throwable) {
+                // Reporting a failure must never change the answer.
+            }
+        }
+
+        return $result;
     }
 
     public function reportCheckOutcome(string $requestId, string $status): array

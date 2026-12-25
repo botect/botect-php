@@ -7,10 +7,12 @@ use Botect\Configuration;
 use Botect\Contracts\HttpTransport;
 use Botect\Http\Response;
 use Botect\Laravel\BotectServiceProvider;
+use Botect\Laravel\CheckFailureLogger;
 use Botect\Laravel\CheckGuard;
 use Botect\Laravel\Facades\Botect as Facade;
 use Botect\Tests\FakeLogger;
 use Botect\Tests\FakeTransport;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Http\Client\Events\RequestSending;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Event;
@@ -143,7 +145,7 @@ test('a pre-Checks config cache boots routes and resolves the SDK with shipped d
     (new BotectServiceProvider($this->app))->boot($router);
     $router->getRoutes()->refreshNameLookups();
     $config = app(Configuration::class);
-    expect($config->checkTimeoutMs)->toBe(350)->and($config->checkBootstrapPath)->toBe($this->path)
+    expect($config->checkTimeoutMs)->toBe(1500)->and($config->checkBootstrapPath)->toBe($this->path)
         ->and('/'.$router->getRoutes()->getByName('botect.check-bootstrap')->uri())->toBe($this->path)
         ->and(app(Botect::class)->collectorTemplate())->toContain('data-probe-endpoint="/_botect/probe"');
 });
@@ -166,6 +168,69 @@ test('Checks inherit network options without HTTP recording, debug or middleware
     $sdk = app(Botect::class);
     expect($sdk->check('signup', $this->id, null, null, '8.8.8.8')->available)->toBeTrue()
         ->and($sdk->reportCheckOutcome($this->id, 'succeeded'))->toBe($this->contract['outcome']['response'])
-        ->and($seen)->toBe(array_fill(0, 2, [$options['proxy'], $options['verify'], 0.35, false, false, true, true]));
+        ->and($seen)->toBe(array_fill(0, 2, [$options['proxy'], $options['verify'], 1.5, false, false, true, true]));
     Http::assertNothingSent();
 })->with([true, false]);
+
+test('a failed check warns once per event and code, without visitor details', function () {
+    $this->http->result = new RuntimeException('timed out for visitor@example.org');
+    foreach (range(1, 3) as $ignored) {
+        $this->post('/register')->assertJsonPath('available', false)->assertJsonPath('action', 'allow');
+    }
+    app(Botect::class)->check('login', $this->id, null, null, '8.8.8.8', 'visitor@example.org');
+    expect(array_column($this->logger->records, 0))->toBe(['warning', 'warning'])
+        ->and(array_column(array_column($this->logger->records, 2), 'event'))->toBe(['signup', 'login'])
+        ->and($this->logger->records[0][2])->toMatchArray(['code' => 'CHECK_UNAVAILABLE', 'timeout_ms' => 1500])
+        ->and(array_keys($this->logger->records[0][2]))->toBe(['event', 'code', 'duration_ms', 'timeout_ms'])
+        ->and(json_encode($this->logger->records))->not->toContain('visitor', '8.8.8.8', $this->id);
+    $this->travel(301)->seconds();
+    $this->post('/register');
+    expect($this->logger->records)->toHaveCount(3);
+});
+
+test('answers from Botect are not reported as failures', function () {
+    foreach ($this->contract['responses'] as $example) {
+        if (! in_array($example['body']['code'], ['CHECK_COMPLETED', 'CHECK_BYPASSED', 'CHECKS_DISABLED', 'PROOF_REQUIRED'], true)) {
+            continue;
+        }
+        $this->http->result = new Response($example['status'], json_encode($example['body']));
+        $this->post('/register')->assertJsonPath('code', $example['body']['code']);
+    }
+    expect($this->logger->records)->toBe([]);
+});
+
+test('a failure before the request warns once and never logs caller text', function () {
+    $this->withServerVariables(['REMOTE_ADDR' => 'invalid'])->post('/register')->assertJsonPath('code', 'INVALID_CLIENT_IP');
+    app(Botect::class)->check('visitor@example.org', $this->id, null, null, '8.8.8.8');
+    expect($this->http->requests)->toBe([])
+        ->and(array_map(fn ($record) => [$record[2]['event'], $record[2]['code']], $this->logger->records))
+        ->toBe([['signup', 'INVALID_CLIENT_IP'], ['unknown', 'UNKNOWN_CHECK_EVENT']]);
+});
+
+test('a broken cache still warns and a broken logger never changes the answer', function () {
+    $broken = Mockery::mock(Repository::class);
+    $broken->shouldReceive('add')->andThrow(new RuntimeException('cache down'));
+    $this->app->bind(CheckFailureLogger::class, fn ($app) => new CheckFailureLogger($app->make(LoggerInterface::class), $app->make(Configuration::class), $broken));
+    $this->http->result = new RuntimeException('down');
+    $check = fn () => app(Botect::class)->check('signup', $this->id, null, null, '8.8.8.8');
+    $check();
+    $check();
+    expect($this->logger->records)->toHaveCount(2);
+    $this->app->bind(LoggerInterface::class, fn () => throw new RuntimeException('no logger'));
+    expect($check()->action)->toBe('allow');
+});
+
+test('a broken logger does not stop the form or the guard', function () {
+    config(['botect.client_ip' => 'request', 'botect.delivery' => 'deferred']);
+    $this->app->bind(LoggerInterface::class, fn () => throw new RuntimeException('no logger'));
+    $this->get('/form')->assertOk()->assertSee('data-check-bootstrap', false);
+    $this->withServerVariables(['REMOTE_ADDR' => 'invalid'])->post('/register')->assertOk()
+        ->assertJsonPath('code', 'INVALID_CLIENT_IP')->assertJsonPath('action', 'allow');
+});
+
+test('a cache that cannot save still lets the warning through', function () {
+    config(['cache.stores.none' => ['driver' => 'null'], 'botect.cache_store' => 'none']);
+    $this->http->result = new RuntimeException('down');
+    app(Botect::class)->check('signup', $this->id, null, null, '8.8.8.8');
+    expect($this->logger->records)->toHaveCount(1);
+});

@@ -36,7 +36,7 @@ test('each contract response preserves its fields and the exact request', functi
             ->and($sent['headers']['Authorization'])->toBe('Bearer private')
             ->and(json_decode($sent['body'], true))->toBe($this->input);
     }
-    expect($this->dispatcher->deliveries)->toBe([])->and(array_unique(array_column($this->http->timeoutCalls, 1)))->toBe([350]);
+    expect($this->dispatcher->deliveries)->toBe([])->and(array_unique(array_column($this->http->timeoutCalls, 1)))->toBe([1500]);
 });
 
 test('IDs carry Unix milliseconds and fresh randomness', function () {

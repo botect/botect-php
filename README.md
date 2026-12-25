@@ -387,11 +387,16 @@ at most five minutes ahead.
   Observe can recommend refusal while allowing the operation. Enforce can challenge
   on `PROOF_REQUIRED` with a null decision. Only after that explicit code may you
   prepare fresh proof once and resubmit the same operation with its original ID.
-- Each attempt has its own 350 ms timeout. A transport failure gets at most one
+- Each attempt has its own 1,500 ms timeout, so a form waits at most about 3 seconds. Change it with
+  `checkTimeoutMs` or `BOTECT_CHECK_TIMEOUT_MS`. A transport failure gets at most one
   immediate retry with identical bytes. Throttling, quota exhaustion, outages and
   malformed answers return `available=false` and `action=allow`. Check code for
   `UNAUTHENTICATED`, `NO_ACTIVE_SUBSCRIPTION`, `INVALID_CLIENT_IP`, `INVALID_PAYLOAD`,
   `UNKNOWN_CHECK_EVENT`, `REQUEST_CONFLICT` or `REQUEST_EXPIRED` and fix the integration.
+- A failed check lets the action through, so watch for failures. Laravel logs the warning
+  `Botect check failed, so the action was allowed without one.` with the event, code and
+  duration, at most once every five minutes per event and code. It never includes visitor
+  details. In plain PHP, log `$result->code` yourself when `available` is false.
 - If `commitment` is `unknown`, `checksUsed` is null. Botect may already have completed
   the operation. Recover only by replaying the original check with the same inputs,
   including the original verified ticket ID, even after the 60-second ticket expires.
@@ -1203,7 +1208,7 @@ if (!in_array($path, [$config->ingestPath, $config->challengePath], true)) {
 | Local ingest path | `ingestPath` | `botect.ingest_path` / `BOTECT_INGEST_PATH` | `/_botect/events` |
 | Visitor address source | argument to `recordPage()` / `forwardEvents()` | `botect.client_ip` / `BOTECT_CLIENT_IP` | `auto` |
 | Checks bootstrap path | `checkBootstrapPath` | `botect.check_bootstrap_path` / `BOTECT_CHECK_BOOTSTRAP_PATH` | `/_botect/check-bootstrap` |
-| Checks timeout per attempt | `checkTimeoutMs` | `botect.check_timeout_ms` / `BOTECT_CHECK_TIMEOUT_MS` | 350 ms |
+| Checks timeout per attempt | `checkTimeoutMs` | `botect.check_timeout_ms` / `BOTECT_CHECK_TIMEOUT_MS` | 1,500 ms |
 | Lookup connection timeout | `connectTimeoutMs` | `botect.connect_timeout_ms` / `BOTECT_CONNECT_TIMEOUT_MS` | 200 ms |
 | Lookup request timeout | `timeoutMs` | `botect.timeout_ms` / `BOTECT_TIMEOUT_MS` | 1,000 ms |
 | Delivery connection timeout | `deliveryConnectTimeoutMs` | `botect.delivery_connect_timeout_ms` / `BOTECT_DELIVERY_CONNECT_TIMEOUT_MS` | 1,000 ms |
@@ -1216,7 +1221,7 @@ API and collector URLs must be absolute HTTPS URLs. See [`Configuration`](src/Co
 
 ### Timeouts
 
-Checks and admission each have independent timeouts of 350 ms per attempt. Other requests use these budgets.
+Checks wait 1,500 ms per attempt and admission waits 350 ms per attempt, independently of each other. Other requests use these budgets.
 
 - **Immediate lookups** (`lookupVerdict()`) run inside a visitor's request, so the lookup timeouts stay short: 200 ms to connect and 1,000 ms in total by default. If Botect does not answer in time, the request continues with an allow verdict.
 - **Background deliveries** (page hits, forwarded events, logged-in assertions, and cached-verdict refreshes) run in a queue or spool worker where nothing waits on them, so they use the delivery timeouts: 1,000 ms to connect and 5,000 ms in total by default. A delivery that times out or gets a 5xx response is retried by the worker, with backoff, up to five attempts. Retries are not reported to your error tracker; only a delivery that finally fails is logged, once, with its reason, age and attempt count, so a limit that is too short shows up as slower deliveries rather than error reports.

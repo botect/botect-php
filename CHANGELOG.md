@@ -4,6 +4,18 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+## v0.11.1 — 2026-12-25
+
+### Changed
+
+- Checks wait 1,500 ms per attempt by default, up from 350 ms, which could end before Botect answered.
+  `checkTimeoutMs` or `BOTECT_CHECK_TIMEOUT_MS` still sets it. If you published `config/botect.php`,
+  change its `check_timeout_ms` default too.
+
+### Added
+
+- Laravel logs a warning when a check fails, at most once every five minutes per event and code.
+
 ## v0.11.0 — 2026-12-22
 
 ### Added
