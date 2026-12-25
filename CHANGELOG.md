@@ -4,6 +4,8 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+## v0.11.1 — 2026-12-25
+
 ### Changed
 
 - Checks wait 1,500 ms per attempt by default, up from 350 ms, which could end before Botect answered.
