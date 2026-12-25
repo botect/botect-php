@@ -43,7 +43,7 @@ final readonly class CheckGuard
         try {
             $client = $this->resolver->resolve($this->request);
             if ($client === null || $client->inferred) {
-                return CheckResult::error(CheckRequestId::valid($requestId) ? $requestId : null, 'INVALID_CLIENT_IP');
+                return $this->failed($event, CheckResult::error(CheckRequestId::valid($requestId) ? $requestId : null, 'INVALID_CLIENT_IP'));
             }
             $fields = $this->request->isJson() ? $this->request->json()->all() : $this->request->request->all();
             $session = $fields['botect_session'] ?? null;
@@ -55,7 +55,20 @@ final readonly class CheckGuard
             return $this->botect->check($event, $requestId, $ticket ? $session : null, $ticket?->id, $client->ip,
                 $email, $emailDomain, $customName, emailVerified: $emailVerified);
         } catch (Throwable) {
-            return CheckResult::error(CheckRequestId::valid($requestId) ? $requestId : null, unknown: true);
+            return $this->failed($event, CheckResult::error(CheckRequestId::valid($requestId) ? $requestId : null, unknown: true));
         }
+    }
+
+    /** For failures before Botect::check(), which logs its own. */
+    private function failed(string $event, CheckResult $result): CheckResult
+    {
+        try {
+            // Resolved only now: a broken logger or cache must not stop the form from loading.
+            app(CheckFailureLogger::class)->log($event, $result);
+        } catch (Throwable) {
+            // Reporting a failure must never change the answer.
+        }
+
+        return $result;
     }
 }

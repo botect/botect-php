@@ -7,6 +7,7 @@ namespace Botect\Laravel;
 use Botect\Actions\DeliverAction;
 use Botect\ApiClient;
 use Botect\Botect;
+use Botect\CheckResult;
 use Botect\Configuration;
 use Botect\Contracts\AddressListStore;
 use Botect\Contracts\ChallengeRenderer;
@@ -56,7 +57,7 @@ final class BotectServiceProvider extends ServiceProvider
             serverIngestEnabled: ServerIngest::enabled(),
             ingestPath: $app['config']->get('botect.ingest_path'),
             collectorPath: $app['config']->get('botect.collector_path'),
-            checkTimeoutMs: (int) ($app['config']->get('botect.check_timeout_ms') ?? 350),
+            checkTimeoutMs: (int) ($app['config']->get('botect.check_timeout_ms') ?? 1500),
             checkBootstrapPath: $app['config']->get('botect.check_bootstrap_path') ?? '/_botect/check-bootstrap',
             probePath: $app['config']->get('botect.probe_path'),
             admissionTimeoutMs: (int) $app['config']->get('botect.admission_timeout_ms'),
@@ -99,6 +100,8 @@ final class BotectServiceProvider extends ServiceProvider
             };
         });
         $this->app->bind(CheckGuard::class, CheckGuard::class);
+        $this->app->bind(CheckFailureLogger::class, static fn ($app): CheckFailureLogger => new CheckFailureLogger(
+            $app->make(LoggerInterface::class), $app->make(Configuration::class), $app['cache']->store($app['config']->get('botect.cache_store'))));
         $this->app->singletonIf(ClientIpResolver::class, fn ($app): ClientIpResolver => ClientIpResolverFactory::make($app));
         $this->app->singletonIf(VerdictHandler::class, fn ($app): VerdictHandler => $app->make($app['config']->get('botect.enforcement.handler')));
         $this->app->scoped(Botect::class, fn ($app): Botect => new Botect($app->make(Configuration::class), $app->make(Dispatcher::class), $app->make(VerdictCache::class), $app->make(HttpTransport::class), $app->make(FarmSignatureStore::class), static function (string $event, array $context) use ($app): void {
@@ -114,7 +117,8 @@ final class BotectServiceProvider extends ServiceProvider
                     'client_ip' => $app->make(ClientIpResolver::class)->resolve($request),
                     'logged_in' => LoggedInState::of($app, $request) ?? false,
                 ];
-            }));
+            },
+            checkFailed: static fn (string $event, CheckResult $result, int $durationMs) => $app->make(CheckFailureLogger::class)->log($event, $result, $durationMs)));
     }
 
     private function deferred(DeliverAction $action): DeferredDispatcher

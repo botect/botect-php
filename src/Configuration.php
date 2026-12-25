@@ -31,7 +31,7 @@ final readonly class Configuration
         public int $admissionTimeoutMs = 350,
         public string $probePath = '/_botect/probe',
         public string $collectorPath = Collector::ASSET,
-        public int $checkTimeoutMs = 350,
+        public int $checkTimeoutMs = 1500,
         public string $checkBootstrapPath = '/_botect/check-bootstrap',
     ) {
         if (! in_array($addressListBlockAction, ['block', 'challenge'], true) || ($addressListsEnabled && $privateKey === null)) {
