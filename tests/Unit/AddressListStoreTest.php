@@ -58,6 +58,12 @@ class AddressListTestCache extends ArrayStore
     }
 }
 
+/** Where the Laravel store keeps a scope's state, or one of its directories. */
+function listKey(string $scope, ?string $directory = null): string
+{
+    return 'botect:lists:v2:'.substr(hash('sha256', $directory === null ? $scope : $scope.':'.$directory), 0, 40);
+}
+
 beforeEach(function () {
     $this->path = sys_get_temp_dir().'/botect-address-test-'.bin2hex(random_bytes(8));
 });
@@ -207,7 +213,7 @@ test('Laravel publication skips unchanged state and rejects an obsolete revision
     $backend->driver = $driver;
     $cache = new Repository($backend);
     $store = new LaravelAddressListStore($cache);
-    $key = 'botect:address-lists:v1:scope';
+    $key = listKey('scope');
     $cache->put($key, ['value' => 'legacy']);
     $store->update('scope', fn (array &$state) => $state['value']);
     expect($cache->get($key))->toBe(['value' => 'legacy']);
@@ -264,7 +270,7 @@ test('Laravel cache writes text-safe artifacts and prunes staged and retired key
     $store = new LaravelAddressListStore($cache);
     $cfg = new Configuration('site', 'secret', addressListsEnabled: true);
     $scope = $cfg->enforcementScope();
-    $prefix = 'botect:address-lists:v1:'.$scope;
+    $prefix = listKey($scope);
     $expiry = time() + 900;
     $wire = new AddressListFixtureTransport([['block_address', '8.8.8.8', $expiry], ['crawler_cidr', '1.1.1.1']]);
     $action = new RefreshAddressListsAction($cfg, $store);
@@ -277,7 +283,7 @@ test('Laravel cache writes text-safe artifacts and prunes staged and retired key
     expect($roots['exemptions'])->toBe($first['exemptions']);
     $expected = [$prefix];
     foreach ([$roots['hosts'], $roots['exemptions']] as $root) {
-        $dir = $prefix.':'.$root['directory'];
+        $dir = listKey($scope, $root['directory']);
         array_push($expected, $dir.':'.$root['digest'], $dir.':inventory', $dir.':inventory-0');
         expect(hash('sha256', $store->get($scope, $root['directory'], $root['digest'])))->toBe($root['digest']);
     }
@@ -286,7 +292,7 @@ test('Laravel cache writes text-safe artifacts and prunes staged and retired key
         expect($backend->touches)->toBeGreaterThan(0);
     }
     $root = $roots['hosts'];
-    $cache->put($prefix.':'.$root['directory'].':'.$root['digest'], "0:YWJj\n");
+    $cache->put(listKey($scope, $root['directory']).':'.$root['digest'], "0:YWJj\n");
     expect($store->get($scope, $root['directory'], $root['digest']))->toBeNull();
     $wire->publish([['block_address', '9.9.9.9', $expiry]]);
     $wire->intercept = function ($url, $data) {
@@ -337,7 +343,7 @@ test('Laravel retirement resumes by inventory page even when an artifact is alre
     $backend->driver = $driver;
     $cache = new Repository($backend);
     $store = new LaravelAddressListStore($cache);
-    $prefix = 'botect:address-lists:v1:scope:build:';
+    $prefix = listKey('scope', 'build').':';
     for ($i = 0; $i < 130; $i++) {
         $store->put('scope', 'build', 'run-'.$i, "\xFF\x00");
     }
@@ -356,7 +362,7 @@ test('invalid inventory counters end retirement without decrementing or indexing
     $backend = new AddressListTestCache;
     $cache = new Repository($backend);
     $store = new LaravelAddressListStore($cache);
-    $head = 'botect:address-lists:v1:scope:old:inventory';
+    $head = listKey('scope', 'old').':inventory';
     $cache->put($head, $invalid);
     expect(fn () => $store->put('scope', 'old', 'page', 'bytes'))->toThrow(UnexpectedValueException::class)
         ->and($store->prune('scope', 'old'))->toBeTrue()->and($backend->keys())->toBe([]);
@@ -378,7 +384,7 @@ test('blocking stops after one empty inventory page and can resume', function ()
         $state['retired'] = ['retired' => true];
         $state['finishing'] = true;
     });
-    $head = 'botect:address-lists:v1:'.$scope.':retired:inventory';
+    $head = listKey($scope, 'retired').':inventory';
     $cache->put($head, 2);
     expect($action->blocking($client))->toBeFalse()->and($cache->get($head))->toBe('1')
         ->and($store->read($scope)['lease'])->toBe(0)
@@ -394,7 +400,7 @@ test('blocking finishes retirement and publishes a complete list with driver-spe
     $store = new LaravelAddressListStore($cache);
     $cfg = new Configuration('site', 'secret', addressListsEnabled: true);
     $scope = $cfg->enforcementScope();
-    $prefix = 'botect:address-lists:v1:'.$scope;
+    $prefix = listKey($scope);
     $hosts = [];
     $until = time() + 900;
     for ($i = 0; $i < $count; $i++) {
@@ -407,7 +413,7 @@ test('blocking finishes retirement and publishes a complete list with driver-spe
     expect($wire->requests)->toHaveCount(1 + (int) ceil($count / 8192));
     $state = $store->read($scope);
     expect($state['retired'])->toBe([])->and($state)->not->toHaveKey('finishing');
-    $directory = $prefix.':'.$state['active']['roots']['hosts']['directory'].':';
+    $directory = listKey($scope, $state['active']['roots']['hosts']['directory']).':';
     foreach ($backend->keys() as $key) {
         expect($key === $prefix || str_starts_with($key, $directory))->toBeTrue();
     }
@@ -461,3 +467,31 @@ test('a false state put succeeds only when the complete intended state can be re
             ->and($store->read('scope'))->toBe([]);
     }
 })->with([true, false]);
+
+test('every name fits a MySQL cache table with room for the application prefix', function () {
+    $backend = new class extends ArrayStore
+    {
+        public array $names = [];
+
+        public function put($key, $value, $seconds)
+        {
+            $this->names[] = $key;
+
+            return parent::put($key, $value, $seconds);
+        }
+
+        public function lock($name, $seconds = 0, $owner = null)
+        {
+            $this->names[] = $name;
+
+            return parent::lock($name, $seconds, $owner);
+        }
+    };
+    $cfg = new Configuration('site', 'secret', addressListsEnabled: true);
+    $wire = new AddressListFixtureTransport([['block_address', '8.8.8.8', time() + 900], ['crawler_cidr', '1.1.1.1']]);
+
+    expect((new RefreshAddressListsAction($cfg, new LaravelAddressListStore(new Repository($backend))))->blocking(new ApiClient($cfg, $wire)))->toBeTrue();
+
+    // cache.key is varchar(191); applications add their own prefix to every name.
+    expect(max(array_map('strlen', $backend->names)))->toBeLessThanOrEqual(121);
+});

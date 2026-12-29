@@ -4,6 +4,12 @@ Notable changes to `botect/botect-php` are documented here. This changelog cover
 
 ## Unreleased
 
+### Fixed
+
+- Address lists can be stored in a MySQL cache table. Their names were longer than the 191 characters
+  Laravel allows, so every refresh failed there. Lists already stored under the old names are
+  downloaded again and expire on their own.
+
 ## v0.11.1 — 2026-12-25
 
 ### Changed
