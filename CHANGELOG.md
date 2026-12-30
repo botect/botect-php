@@ -2,7 +2,13 @@
 
 Notable changes to `botect/botect-php` are documented here. This changelog covers the PHP package; see the [Botect platform changelog](https://docs.botect.ai/changelog) for API and platform updates.
 
-## Unreleased
+## v0.11.2 — 2026-12-30
+
+### Fixed
+
+- Address lists can be stored in a MySQL cache table. Their names were longer than the 191 characters
+  Laravel allows, so every refresh failed there. Lists already stored under the old names are
+  downloaded again and expire on their own.
 
 ## v0.11.1 — 2026-12-25
 

@@ -36,9 +36,14 @@ final class LaravelAddressListStore implements AddressListStore
         return true;
     }
 
-    private function prefix(string $scope): string
+    /**
+     * Laravel's MySQL cache table allows 191 characters for a key, with the
+     * application's own prefix included. Hashing the scope and directory keeps
+     * the longest name here at 121.
+     */
+    private function prefix(string $scope, ?string $directory = null): string
     {
-        return 'botect:address-lists:v1:'.$scope;
+        return 'botect:lists:v2:'.substr(hash('sha256', $directory === null ? $scope : $scope.':'.$directory), 0, 40);
     }
 
     public function read(string $scope): array
@@ -135,7 +140,7 @@ final class LaravelAddressListStore implements AddressListStore
 
     public function get(string $scope, string $directory, string $key): ?string
     {
-        $key = $this->prefix($scope).':'.$directory.':'.$key;
+        $key = $this->prefix($scope, $directory).':'.$key;
         $value = $this->cache->get($key);
         if (! is_string($value) || ! preg_match('/^(0|[1-9][0-9]*):/', $value, $match)) {
             return null;
@@ -157,7 +162,7 @@ final class LaravelAddressListStore implements AddressListStore
 
     public function put(string $scope, string $directory, string $key, string $bytes): void
     {
-        $dir = $this->prefix($scope).':'.$directory;
+        $dir = $this->prefix($scope, $directory);
         $this->locked($dir, function () use ($dir, $key, $bytes) {
             $head = $dir.':inventory';
             $stored = $this->cache->get($head);
@@ -193,7 +198,7 @@ final class LaravelAddressListStore implements AddressListStore
 
     public function renew(string $scope, string $directory, string $digest, string $bytes): void
     {
-        $dir = $this->prefix($scope).':'.$directory;
+        $dir = $this->prefix($scope, $directory);
         $key = $dir.':'.$digest;
         if ($this->lastReadKey !== $key && $this->get($scope, $directory, $digest) !== $bytes) {
             throw new RuntimeException('Missing address-list artifact during renewal.');
@@ -232,7 +237,7 @@ final class LaravelAddressListStore implements AddressListStore
 
     public function prune(string $scope, string $directory): ?bool
     {
-        $dir = $this->prefix($scope).':'.$directory;
+        $dir = $this->prefix($scope, $directory);
 
         return $this->locked($dir, function () use ($dir) {
             $head = $dir.':inventory';
